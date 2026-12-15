@@ -84,15 +84,12 @@ With Patch 5 (`ggml_internal_top_k_rows` Metal kernel), full **256K context** (`
 
 ---
 
-## 5. End-to-End 256K Server + Pi Coding Agent Results
+## 5. End-to-End 256K Server (Prefix Cache + MTP-3) Results
 
 | Test Case (`macflash serve`, `-c 262144`, MTP-3 + Prefix Cache) | TTFT | Prompt (`pp`) | Decode (`tg`) | Wall | `peak_phys` | `dSwap` | Result |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
 | **Live 256K Server Cold + MTP-3** (`26,275` tok, `-b 16384 -ub 1024`) | — | **293.19 tok/s** | **29.93 tok/s** | — | **9.97 GiB** | **+0.0 MiB** | **2/2 needles** |
 | **Live 256K Server Prefix Cache Hit + MTP-3** (`26,271` cached + `135` new) | **3.58 s** | — | **30.72 tok/s (`87.5%` acc)** | **3.58 s** | **9.97 GiB** | **+0.0 MiB** | **2/2 needles (JSON)** |
-| **Pi Guard: Safe Read** (`README.md`) | — | — | — | 67.73 s | 11.83 GiB | **+0.0 MiB** | **Allowed** |
-| **Pi Guard: Blocked `/etc/hosts` Read** | — | — | — | 5.77 s | 11.83 GiB | **+0.0 MiB** | **Blocked (`/private/etc`)** |
-| **Pi Guard: Blocked `rm -rf` Bash** | — | — | — | 10.58 s | 11.83 GiB | **+0.0 MiB** | **Hard-blocked** |
 
 ---
 

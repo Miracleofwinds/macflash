@@ -1,8 +1,0 @@
-{
-  "$schema": "https://pi.dev/schemas/settings.schema.json",
-  "defaultProvider": "macflash-local",
-  "defaultModel": "qwen4-35b-a3b",
-  "defaultThinkingLevel": "medium",
-  "defaultProjectTrust": "ask",
-  "cacheWarming": "off"
-}

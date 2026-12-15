@@ -47,7 +47,6 @@ Requires macOS 14+ on Apple Silicon with Xcode Command Line Tools (`git`, `cmake
 ./macflash plan /path/to/model.gguf --ram-gib 16       # Simulate plan for a 16 GB / 36 GB / 64 GB Mac
 ./macflash run /path/to/model.gguf                     # Interactive CLI chat with auto-tuned plan
 ./macflash bench /path/to/model.gguf -n 256            # Measure XNU peak_phys, dSwap, disk_rd, pp & tg
-./macflash setup-pi                                    # Configure Pi coding agent + fail-closed security guard
 ```
 
 ---
@@ -76,23 +75,20 @@ Requires macOS 14+ on Apple Silicon with Xcode Command Line Tools (`git`, `cmake
 
 ---
 
-## Agent & API Integration
+## OpenAI-Compatible API Integration
 
 `./macflash serve` exposes a standard OpenAI-compatible API at `http://127.0.0.1:8080/v1` with KV prefix-cache reuse (`--cache-reuse 256` → **56.8× faster multi-turn TTFT**):
 
-- **OpenAI Python SDK / Cursor / Claude Code / OpenCode**: point `base_url` to `http://127.0.0.1:8080/v1` with any API key (`"local"`).
-- **Pi Coding Agent (`@earendil-works/pi-coding-agent`) + Fail-Closed Permission Guard**:
-  Run `./macflash setup-pi` to install [`harness/pi/models.json`](harness/pi/models.json), [`harness/pi/settings.json`](harness/pi/settings.json), and [`harness/pi/macflash-permission-guard.ts`](harness/pi/macflash-permission-guard.ts) (hard-denies `~/.ssh`, `~/.aws`, `.env*`, `/etc`, `/System`, `rm -rf`, `sudo`; enforces workspace confinement and interactive confirmation for writes/non-read-only bash).
+- Point any OpenAI-compatible SDK, editor, or coding agent (OpenAI Python SDK, Cursor, OpenCode, Pi, etc.) to `base_url = "http://127.0.0.1:8080/v1"` with any API key (`"local"`), and manage tool/file permissions in your client or OS sandbox.
 
 ---
 
 ## Repository Layout
 
-- [`macflash`](macflash) — Zero-dependency Python 3 CLI (`install`, `doctor`, `plan`, `serve`, `run`, `calibrate`, `bench`, `setup-pi`)
+- [`macflash`](macflash) — Zero-dependency Python 3 CLI (`install`, `doctor`, `plan`, `serve`, `run`, `calibrate`, `bench`)
 - [`patches/macflash-llama-cpp.patch`](patches/macflash-llama-cpp.patch) — Complete Patch 1–10 diff against `llama.cpp` `fdbe493884ea993bd5caf510827fc8acf5d29b3c`
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Patch 1–10 systems architecture & standalone Metal kernel design
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — Complete verified benchmark tables & 256K scaling curves
-- [`harness/pi/`](harness/pi/) — Turnkey Pi agent config + fail-closed permission guard
 - [`scripts/bench_real_qwen4.py`](scripts/bench_real_qwen4.py) & [`scripts/repro/`](scripts/repro/) — XNU telemetry harness & A/B reproduction scripts
 - [`tests/test_patch8_abort_rollback.cpp`](tests/test_patch8_abort_rollback.cpp) — Atomic Layer-First abort/rollback regression test
 - `src/`, `include/`, `shaders/`, `benchmarks/`, `tools/` — Standalone Metal micro-benchmark prototypes (`make`)

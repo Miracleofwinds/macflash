@@ -1078,41 +1078,6 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return subprocess.call(bcmd)
 
 
-def cmd_setup_pi(args: argparse.Namespace) -> int:
-    src_dir = ROOT_DIR / "harness" / "pi"
-    dst_dir = Path.home() / ".pi" / "agent"
-    ext_dir = dst_dir / "extensions"
-    dst_dir.mkdir(parents=True, exist_ok=True)
-    ext_dir.mkdir(parents=True, exist_ok=True)
-
-    # Update models.json with requested port / model_id
-    models_data = json.loads((src_dir / "models.json").read_text(encoding="utf-8"))
-    prov = models_data["providers"]["macflash-local"]
-    prov["baseUrl"] = f"http://127.0.0.1:{args.port}/v1"
-    if args.model_id:
-        prov["models"][0]["id"] = args.model_id
-
-    settings_data = json.loads((src_dir / "settings.json").read_text(encoding="utf-8"))
-    if args.model_id:
-        settings_data["defaultModel"] = args.model_id
-
-    def write_with_backup(path: Path, content: str) -> None:
-        if path.exists():
-            bak = path.with_suffix(path.suffix + ".bak")
-            shutil.copy2(path, bak)
-            print(f"  backed up {path} -> {bak}")
-        path.write_text(content, encoding="utf-8")
-        print(f"  installed {path}")
-
-    print("[macflash setup-pi] Installing Pi provider config + fail-closed permission guard ...")
-    write_with_backup(dst_dir / "models.json", json.dumps(models_data, indent=2) + "\n")
-    write_with_backup(dst_dir / "settings.json", json.dumps(settings_data, indent=2) + "\n")
-    guard_src = src_dir / "macflash-permission-guard.ts"
-    write_with_backup(ext_dir / "macflash-permission-guard.ts", guard_src.read_text(encoding="utf-8"))
-    print("[macflash setup-pi] Done! Start server with `./macflash serve <model.gguf>` then run `pi`.")
-    return 0
-
-
 # ---------------------------------------------------------------------------
 # Argument parser
 # ---------------------------------------------------------------------------
@@ -1183,10 +1148,6 @@ def main(argv: list[str] | None = None) -> int:
     p_ben.add_argument("-p", "--prompt", default=None)
     p_ben.add_argument("--save-log", default=None)
 
-    p_pi = sub.add_parser("setup-pi", help="Install Pi coding agent config + fail-closed permission guard")
-    p_pi.add_argument("--port", type=int, default=8080)
-    p_pi.add_argument("--model-id", default="qwen4-35b-a3b")
-
     args = parser.parse_args(argv)
     if args.cmd == "doctor":
         return cmd_doctor(args)
@@ -1202,8 +1163,6 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_calibrate(args)
     if args.cmd == "bench":
         return cmd_bench(args)
-    if args.cmd == "setup-pi":
-        return cmd_setup_pi(args)
     return 2
 
 
