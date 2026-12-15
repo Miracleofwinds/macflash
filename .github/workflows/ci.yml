@@ -4,10 +4,11 @@ on:
   push:
     branches: [ main, master ]
   pull_request:
+  workflow_dispatch:
 
 jobs:
-  build-and-verify:
-    runs-on: macos-14
+  verify-cli-and-patch:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout MacFlash
         uses: actions/checkout@v4
@@ -17,6 +18,24 @@ jobs:
           python3 -m py_compile macflash scripts/bench_real_qwen4.py
           chmod +x macflash
           ./macflash --help
+
+      - name: Verify patch applies cleanly to pinned llama.cpp commit
+        run: |
+          git init /tmp/llama-check
+          git -C /tmp/llama-check remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C /tmp/llama-check fetch --depth 1 origin fdbe493884ea993bd5caf510827fc8acf5d29b3c
+          git -C /tmp/llama-check checkout FETCH_HEAD
+          git -C /tmp/llama-check apply --check "$PWD/patches/macflash-llama-cpp.patch"
+
+  macos-metal-build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout MacFlash
+        uses: actions/checkout@v4
+
+      - name: Check environment
+        run: |
+          chmod +x macflash
           ./macflash doctor
 
       - name: Clone pinned llama.cpp, apply Patch 1-10, and build Metal targets
