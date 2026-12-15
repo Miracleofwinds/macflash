@@ -1,32 +1,37 @@
 # MacFlash Architecture
 
-## 0. Production Engine Overview (`patches/macflash-llama-cpp.patch`, Patch 1–10)
+[English quick start](../README.md) · [中文指南](../README.zh-CN.md) · [Benchmarks](BENCHMARKS.md)
 
-MacFlash ships as a self-contained `llama.cpp` patchset (pinned to base commit `fdbe493884ea993bd5caf510827fc8acf5d29b3c`) paired with a zero-dependency hardware-adaptive CLI (`./macflash`) that automatically inspects your Mac's unified memory, Metal `recommendedMaxWorkingSetSize`, and target GGUF tensor layout.
+## How the inference engine works
 
-### Patch 1–10 Summary & Compatibility Matrix
+For each token, Qwen4-35B-A3B selects eight of 256 routed experts per layer. On a 24 GB Mac, keeping the most useful experts in memory lets the model share unified memory with the KV cache and other applications.
+
+1. **Plan.** The [launcher](../macflash) reads the GGUF headers and estimates a budget from unified memory and Metal's recommended working set. It can pin entire layers, use a bounded cache for other experts or place all routed experts on the GPU. The Engram table is read separately.
+2. **Process the prompt.** For long Qwen4 prompts, the engine stages one layer's experts at a time and runs multiple microbatches against them. A larger logical batch can reduce repeated SSD reads at the cost of a larger temporary buffer.
+3. **Generate.** A speculative router can start reading likely experts for a later layer. The actual router still determines which experts the model uses. Misses can require synchronous reads, and unused predictions add I/O. MTP-3 is a separate optimization that drafts up to three tokens at a time.
+
+The [patch](../patches/macflash-llama-cpp.patch) targets [llama.cpp at fdbe493](https://github.com/ggml-org/llama.cpp/commit/fdbe493884ea993bd5caf510827fc8acf5d29b3c). The table describes code paths. End-to-end results here cover Qwen4-35B-A3B UD-IQ4_XS on the M4 Pro.
+
+### Patch summary
 
 | Patch | Component | Scope | Core Mechanism |
 | --- | --- | :---: | --- |
-| **Patch 1** | Zero-Trap Apple Silicon MoE Defaults | All GGUF MoE | Auto-sets `no_extra_bufts=true` when `--moe-cache-mib > 0` (prevents `CPU_REPACK` from disabling GPU MoE cache) and defaults `direct_io=true` (`F_NOCACHE` + `F_RDAHEAD=0`) on macOS. |
-| **Patch 2** | Zero Startup Page-Cache Thrashing | All GGUF MoE | Skips `POSIX_MADV_WILLNEED` on host-mapped `_exps.` tensors, slashing load time `10–13.6 s → 0.84–1.49 s`. |
-| **Patch 3** | Zero-Blit Unified-Memory MoE Streaming | All GGUF MoE | 8 parallel `F_NOCACHE` `pread` threads write directly into `MTLStorageModeShared` cache banks (zero `newBufferWithBytes`, zero GPU blits, `64 MiB → 16 MiB` staging). |
+| **Patch 1** | Zero-Trap Apple Silicon MoE Defaults | Shared MoE path | Auto-sets `no_extra_bufts=true` when `--moe-cache-mib > 0` (prevents `CPU_REPACK` from disabling GPU MoE cache) and defaults `direct_io=true` (`F_NOCACHE` + `F_RDAHEAD=0`) on macOS. |
+| **Patch 2** | Zero Startup Page-Cache Thrashing | Shared MoE path | Skips `POSIX_MADV_WILLNEED` on host-mapped `_exps.` tensors, slashing load time `10–13.6 s → 0.84–1.49 s`. |
+| **Patch 3** | Zero-Blit Unified-Memory MoE Streaming | Shared MoE path | 8 parallel `F_NOCACHE` `pread` threads write directly into `MTLStorageModeShared` cache banks (zero `newBufferWithBytes`, zero GPU blits, `64 MiB → 16 MiB` staging). |
 | **Patch 4** | Zero-Page-Cache Engram Reader | Engram Models | Replaces `mmap` on `per_layer_token_embd` (11.52 GB) with 8-thread `F_NOCACHE` `pread` + bounded 40 MiB 4-way Zipf LRU (`-6 GiB` RSS bloat). |
 | **Patch 5** | Metal `ggml_internal_top_k_rows` Kernel | QSA Sparse Models | Enables `Flash Attention over K/V rows` on Metal (`O(2048)` sparse 256K attention inside `851–1435 MiB` compute buffer). |
-| **Patch 6** | Zero-Blit Router Read + Entropy Layer Pinning | All GGUF MoE | Eliminates 40 per-layer GPU Blit syncs/token + adds `MACFLASH_MOE_LAYER_STATS=1` (`./macflash calibrate`) to pin highest-miss layers on `MTL0_Mapped`. |
-| **Patch 7** | Empty-Slot Pre-Fill + Unified Direct Copy | All GGUF MoE | Warms empty cache slots during prefill and replaces double-`MTLCommandBuffer` blits with direct unified-memory `memcpy`. |
-| **Patch 8 & 8b** | Layer-First Super-Chunk Prefill + Cold Warmup | `qwen4exp` *(auto-fallback elsewhere)* | Inverts prefill to `for layer: stage 256 experts once → run all ubatches`, with atomic GPU recurrent-state rollback on abort and zero-SSD-read cold cache warmup (**48.7× less SSD I/O**, **3.67× faster pp**). |
+| **Patch 6** | Zero-Blit Router Read + Entropy Layer Pinning | Shared MoE path | Eliminates 40 per-layer GPU Blit syncs/token + adds `MACFLASH_MOE_LAYER_STATS=1` (`./macflash calibrate`) to pin highest-miss layers on `MTL0_Mapped`. |
+| **Patch 7** | Empty-Slot Pre-Fill + Unified Direct Copy | Shared MoE path | Warms empty cache slots during prefill and replaces double-`MTLCommandBuffer` blits with direct unified-memory `memcpy`. |
+| **Patch 8 & 8b** | Layer-First Super-Chunk Prefill + Cold Warmup | `qwen4exp` *(auto-fallback elsewhere)* | Inverts prefill to `for layer: stage 256 experts once → run all ubatches`, with atomic GPU recurrent-state rollback on abort and zero-SSD-read cold cache warmup (45K run, MoE reads fell from 1,191.88 to 24.46 GiB across several patch and batch changes). |
 | **Patch 9** | Cross-Layer Async Look-Ahead Expert Prefetch | `qwen4exp` *(auto-fallback elsewhere)* | Speculative next-layer router inside existing graph split overlaps 8-thread `pread` into a disjoint 28 MiB host pool (**+21–33% decode**, zero LRU pollution). |
-| **Patch 10** | Metal Inline 0-Miss Indirect-Dispatch Chaining | All GGUF MoE | 40 KiB GPU cache-map mirror + `kernel_moe_inline_probe` chains up to 4 splits with hardware indirect-dispatch no-op traps on miss (`-47.7%` Metal syncs, `+6.6–9.2%` TPS, MTP-3 prefetch cap `max_pf=3`). |
+| **Patch 10** | Metal Inline 0-Miss Indirect-Dispatch Chaining | Shared MoE path | 40 KiB GPU cache-map mirror + `kernel_moe_inline_probe` chains up to 4 splits with hardware indirect-dispatch no-op traps on miss (`-47.7%` Metal syncs, `+6.6–9.2%` TPS, MTP-3 prefetch cap `max_pf=3`). |
 
 ---
 
 ## 1. Standalone Metal Prototype Design Goal (`src/`, `shaders/`, `benchmarks/`)
 
-Run **high-precision Q4 `Qwen4-35B-A3B` (35B MoE backbone + 20B Engram + 2B MTP) with 128K+ context** on a **24 GB Apple Silicon Mac** *without* pushing up against the 24 GB RAM wall:
-1. Strict **Memory-First RAM Ceiling**: default **`10.0 GiB`** (`balanced` profile, leaving **14 GB completely free** for macOS, browser, and IDE) and **`8.0 GiB`** (`eco` profile, unlocking 16 GB Macs!).
-2. System swap delta strictly **0 MiB** (avoiding both OS swap writes and macOS UBC `mmap` page-cache bloat).
-3. High token generation speed (TPS) by overlapping NVMe reads via a **4-slot 2-layer look-ahead `MTLIOCommandQueue`** ring behind fused Apple Silicon Metal kernels.
+The remaining sections describe the **standalone experiments** built by `make`. Their 8 and 10 GiB budgets are design targets for the prototypes. The launcher calculates its own budget. Actual memory pressure, swap and disk reads depend on the machine and workload.
 
 ### Verified `Qwen4-35B-A3B` Dimensions & Memory-First Footprint
 - `num_hidden_layers = 40` (`10 × (3 × Gated DeltaNet + 1 × QSA Sparse Attention)`)
@@ -70,9 +75,9 @@ flowchart LR
     D1 --> M1 --> Q1
 ```
 
-### Why Not System Swap or Plain `mmap`?
-- **System Swap (`vm.swapusage`)** is designed for dirty anonymous pages. Putting read-only 20B Engram weights into RAM and hoping macOS swaps them out writes the weights a *second* time to `/private/var/vm/swapfile*`, burns SSD TBW, invokes CPU-heavy XNU Memory Compressor, and risks evicting hot GPU MoE experts. Furthermore, macOS marks `MADV_PAGEOUT` as `internal only` in `<sys/mman.h>`.
-- **Plain `mmap`** populates macOS's unified buffer cache (measured at **+374.75 MiB** resident bloat on a 512 MiB test file in `bench_pipeline`), suffers **3.9×–7.4×** higher cold random-read latency, and cannot synchronize directly with a GPU command stream without CPU stalls.
+### Memory pressure and file access
+
+The prototype compares memory-mapped files, direct reads and Metal I/O. Clean file-backed pages can be evicted and reread. Dirty memory can cause compression or swap under pressure. The inference engine uses bounded buffers and `F_NOCACHE` reads for selected tensors so that it can control the size of its caches. See [the measurements](BENCHMARKS.md#reading-the-numbers) for how to interpret process footprint and system swap.
 
 ---
 
@@ -101,7 +106,13 @@ macflash/
 ├── LICENSE
 ├── Makefile
 ├── README.md
+├── README.zh-CN.md
+├── macflash               # CLI and hardware planner
+├── patches/               # Pinned llama.cpp patch
+├── scripts/               # Server launcher, telemetry and historical experiments
+├── tests/                 # Layer-first rollback regression
 ├── docs/
+│   ├── BENCHMARKS.md
 │   └── ARCHITECTURE.md
 ├── include/macflash/
 │   ├── telemetry.h        # Mach task_vm_info, vm.swapusage, Metal working set, percentiles
@@ -124,11 +135,11 @@ macflash/
 │   ├── qsa_flash_kv.mm
 │   └── moe_metal.mm
 ├── tools/
-│   └── macflash_inspect.mm # CLI to inspect any Qwen4 GGUF and emit its 24GB Zero-Swap plan
+│   └── macflash_inspect.mm # Prototype placement estimates for Qwen4 GGUF
 └── benchmarks/
     ├── bench_io.mm         # 1 GiB cold SSD Engram / Cold-MoE / Sparse-KV storage benchmark
     ├── bench_deltanet.mm   # 30-layer Gated DeltaNet T=1 / T=4 accuracy + speed benchmark
     ├── bench_pipeline.mm   # 40-layer overlapped MTLIO + DeltaNet + QSA benchmark
     ├── bench_moe.mm        # 40-layer Q4_0 Top-8 MoE accuracy + speed + Aged-LFU benchmark
-    └── bench_qwen4_35b.mm  # Full 40-layer exact Qwen4-35B-A3B end-to-end TPS benchmark
+    └── bench_qwen4_35b.mm  # 40-layer kernel and storage prototype
 ```

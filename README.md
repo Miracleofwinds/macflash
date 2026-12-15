@@ -1,98 +1,123 @@
-# MacFlash
+# MacFlash · Qwen4 on Apple Silicon
 
-**Memory-First MoE Inference Engine for Apple Silicon (`llama.cpp` Patchset + Hardware-Adaptive Auto-Tuner)**
+[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Benchmarks](docs/BENCHMARKS.md) · [Architecture](docs/ARCHITECTURE.md) · [Build status](https://github.com/Miracleofwinds/macflash/actions/workflows/ci.yml)
 
-> Run **35B+ MoE models with real 256K context**, **`+0.0 MiB` macOS Swap**, and **`~8–10 GiB` physical RAM** on a **24 GB Mac** — leaving **14+ GB free** for Chrome, Cursor, and Docker (and scaling smoothly from **16 GB MacBooks** up to **64–128 GB Mac Studios**).
+**Run Qwen4-35B-A3B locally on a 24 GB Mac.** The tested GGUF is 32 GB on disk. MacFlash extends [llama.cpp](https://github.com/ggml-org/llama.cpp) with SSD offloading for mixture-of-experts (MoE) models. It keeps frequently used experts in a Metal cache and reads the rest from your SSD on demand. You can chat in Terminal or use an OpenAI-compatible API.
 
----
+On a **24 GB M4 Pro**, a 26,252-token code prompt reached **358 tokens/s prefill** and **24.6 tokens/s decode** without speculative decoding. Peak process footprint was **9.30 GiB**. A separate **257,710-token** input fit in the 256K window. [See the measurements and limits](#measured-performance).
 
-## Headline Results (`Qwen4-35B-A3B-UD-IQ4_XS` on 24 GB Apple M4 Pro)
+## Quick start
 
-Verified end-to-end on real `29.83 GiB` Q4 weights (41 layers, 256 experts Top-8 + 20B Engram table, `macOS 27.2.1`, XNU `proc_pid_rusage(RUSAGE_INFO_V4)` + `sysctl vm.swapusage`, **100% byte-for-byte greedy parity**):
+Use an Apple Silicon Mac with macOS 14+, Xcode Command Line Tools, Python 3 and CMake. The example needs about **32 GB of disk space for the weights**, plus space for the build. Use a fast local SSD. The CLI uses the Python standard library.
 
-| Workload (`-c 262144`, `K=8` Pin + `5888 MiB` Cache) | Engine | Prompt (`pp`) | Decode (`tg`) | `peak_phys` | Disk Read | `dSwap` |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| **Cold Start 10 GiB Naive** (`n=128`) | Stock `llama.cpp` | 5.56 tok/s (`23.4 s` load) | 9.04 tok/s | 5.99 GiB | 31.72 GiB | **+4,191 MiB** |
-| **256K Short Decode** (`n=512`, raw `T=1`) | **MacFlash Patch 10** | 22.3 tok/s (`1.0 s` load) | **27.31 tok/s** | **7.93 GiB** | 21.5 GiB | **+0.0 MiB** |
-| **256K Short Decode + Native MTP-3** (`n=512`) | **MacFlash Patch 10** | 27.2 t/s (`1.3 s` load) | **33.4 t/s** | **8.78 GiB** | 28.2 GiB | **+0.0 MiB** |
-| **26.2K Codebase Audit** (`26,252 tok`, 2/2 needles) | **MacFlash Patch 10** | **357.91 tok/s** | **24.58 tok/s** | **9.30 GiB** | **21.30 GiB** | **+0.0 MiB** |
-| **45.4K Long Context** (`45,435 tok`) | Stock/P1–5 → **MacFlash** | 95.7 → **350.99 tok/s (3.67×)** | 14.2 → **20.77 tok/s** | **9.87 GiB** | 1.19 TiB → **24.46 GiB (48.7× less!)** | **+0.0 MiB** |
-| **Real Full 256K Context** (`257,710 tok`, **98.3% full**) | **MacFlash Patch 10** | **301.07 tok/s** (`354.6→267.8`) | 16.03 tok/s* | **9.83 GiB** | **67.77 GiB** | **+0.0 MiB** |
+### 1. Build the Metal engine
 
-*\*257.7K raw-completion run emitted early EOS after 8 tokens (zero OOM, zero context shift, 93.4% GPU utilization over 8×32K Layer-First super-chunks).*  
-Full Patch 1–10 ablations, memory sweeps, and 8-chunk 256K scaling tables: [**docs/BENCHMARKS.md**](docs/BENCHMARKS.md).
-
----
-
-## 3-Command Quick Start
-
-Requires macOS 14+ on Apple Silicon with Xcode Command Line Tools (`git`, `cmake`, `clang++`) and Python 3 (zero `pip` dependencies).
+Install missing command line tools with `xcode-select --install`. Homebrew users can install CMake with `brew install cmake`.
 
 ```bash
-# 1. Clone pinned llama.cpp (fdbe493), apply MacFlash Patch 1-10, and build Metal binaries
-./macflash install
-
-# 2. Auto-detect your Mac RAM, Metal ceiling & GGUF layout, and launch an OpenAI-compatible server
-./macflash serve /path/to/your-moe-model.gguf
-
-# 3. (Optional) Calibrate per-layer MoE routing entropy for ANY new MoE model (~15s)
-./macflash calibrate /path/to/your-moe-model.gguf
+git clone --depth 1 https://github.com/Miracleofwinds/macflash.git
+cd macflash
+./macflash doctor
+./macflash install --jobs 4
 ```
 
-### Useful `./macflash` CLI Commands
+`NOT BUILT` is expected on the first `doctor` run. The installer fetches [a pinned llama.cpp revision](https://github.com/ggml-org/llama.cpp/commit/fdbe493884ea993bd5caf510827fc8acf5d29b3c), applies [the MacFlash patch](patches/macflash-llama-cpp.patch) and compiles the binaries. Model weights are a separate download.
+
+### 2. Get the tested GGUF
+
+Already have both [Unsloth UD-IQ4_XS shards](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/UD-IQ4_XS)? Keep them together and set `MODEL` below to the first file. Otherwise, download both with the built-in `curl`.
 
 ```bash
-./macflash doctor                                      # Check Apple Silicon chip, RAM, Metal ceiling & binaries
-./macflash plan /path/to/model.gguf                    # Preview auto-computed memory budget & exact flags
-./macflash plan /path/to/model.gguf --ram-gib 16       # Simulate plan for a 16 GB / 36 GB / 64 GB Mac
-./macflash run /path/to/model.gguf                     # Interactive CLI chat with auto-tuned plan
-./macflash bench /path/to/model.gguf -n 256            # Measure XNU peak_phys, dSwap, disk_rd, pp & tg
+mkdir -p "$HOME/Models"
+base=https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ4_XS
+for part in 00001 00002; do
+  file="Qwen4-35B-A3B-UD-IQ4_XS-${part}-of-00002.gguf"
+  curl -fL --retry 3 -C - "$base/$file" -o "$HOME/Models/$file" || break
+done
 ```
 
----
+```bash
+MODEL="$HOME/Models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+./macflash plan "$MODEL"
+```
 
-## Hardware & Model Generalization
+Check that `plan` reports **2 shards** and about **29.84 GiB** on disk. It reads the headers and previews the default settings. Keep using this terminal so `$MODEL` stays set.
 
-### Automatic Hardware Adaptation (`./macflash plan` on `Qwen4-35B-A3B-UD-IQ4_XS`)
+### 3. Chat in Terminal
 
-`./macflash` scans any single-file or multi-shard GGUF header in `<100 ms`, probes `hw.memsize` + Metal `recommendedMaxWorkingSetSize`, and picks the optimal memory layout automatically (`--profile eco | balanced | max`):
+For a first conversation, try the smaller `eco` cache with a 32K context. For an API server, skip to [the server instructions](#openai-compatible-api).
 
-| Mac Unified Memory | Auto Context | Auto Batch (`-b/-ub`) | Auto MoE Strategy | Auto MTP-3 | Est. Physical RAM | Swap |
-| --- | ---: | --- | --- | :---: | ---: | :---: |
-| **16 GB Mac** | `65,536` | `8192 / 512` | `K=5` pinned + `3,648 MiB` cache (`-cmoe`) | OFF | `~5.0 GiB` | **0 MiB** |
-| **24 GB Mac** *(verified)* | **`262,144`** | `16384 / 1024` | **`K=8` pinned + `5,888 MiB` cache (`-cmoe`)** | **ON** | **`~8.8–9.8 GiB`** | **0 MiB** |
-| **36–64+ GB Mac** | `262,144` | `16384 / 1024` | **100% GPU resident** (auto-disables `-cmoe`) | ON | `~14.7 GiB` | **0 MiB** |
+```bash
+./macflash run --profile eco --ctx 32768 "$MODEL"
+```
 
-### Model Architecture Compatibility
+Type a question at the prompt. Exit with `/exit` before starting another copy of the model. To use the automatic settings instead, run `./macflash run "$MODEL"`.
 
-- **Works out-of-the-box on ALL GGUF MoE models** (Qwen3-MoE, Qwen4, DeepSeek-V3/R1, GLM-4.5-Air, Mixtral, GPT-OSS, etc.):
-  - **Patch 1–3**: Zero-trap Apple Silicon defaults, skip startup `_exps.` page-cache thrashing (`10–16×` faster load), 8-thread zero-blit `F_NOCACHE` unified-memory MoE streaming.
-  - **Patch 6 & 7**: Zero-blit router reads, per-layer entropy calibration (`./macflash calibrate`), empty-slot cache pre-fill, direct unified-memory copies.
-  - **Patch 10**: Metal inline 0-miss indirect-dispatch multi-split chaining (`-47.7%` Metal syncs).
-- **Auto-enabled when model supports it** (graceful fallback on other architectures):
-  - **Patch 4 & 5**: Zero-page-cache `F_NOCACHE` Engram reader (`per_layer_token_embd`) & Metal `ggml_internal_top_k_rows` kernel for 256K Sparse QSA.
-  - **Patch 8 & 9**: Layer-First super-chunk prefill (`48.7×` less prefill SSD I/O) & cross-layer async look-ahead expert prefetch (currently wired for `qwen4exp`; extending to standard Transformer MoE architectures is on the v0.2 roadmap).
+## OpenAI-compatible API
 
----
+For a coding agent or chat client, start the server and leave this terminal open.
 
-## OpenAI-Compatible API Integration
+```bash
+./macflash serve --profile eco --ctx 32768 --alias qwen4-35b-a3b "$MODEL"
+```
 
-`./macflash serve` exposes a standard OpenAI-compatible API at `http://127.0.0.1:8080/v1` with KV prefix-cache reuse (`--cache-reuse 256` → **56.8× faster multi-turn TTFT**):
+After `model loaded` appears, try this in a **second terminal**.
 
-- Point any OpenAI-compatible SDK, editor, or coding agent (OpenAI Python SDK, Cursor, OpenCode, Pi, etc.) to `base_url = "http://127.0.0.1:8080/v1"` with any API key (`"local"`), and manage tool/file permissions in your client or OS sandbox.
+```bash
+curl -fsS http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"qwen4-35b-a3b","messages":[{"role":"user","content":"Say hello in one sentence."}],"reasoning_effort":"off","max_tokens":64}'
+```
 
----
+| Client setting | Value |
+| --- | --- |
+| Base URL | `http://127.0.0.1:8080/v1` |
+| Model ID | `qwen4-35b-a3b` |
+| API key | Leave blank or use `local` if required by the client |
 
-## Repository Layout
+The example listens on localhost without authentication. **Ctrl+C** stops the server.
 
-- [`macflash`](macflash) — Zero-dependency Python 3 CLI (`install`, `doctor`, `plan`, `serve`, `run`, `calibrate`, `bench`)
-- [`patches/macflash-llama-cpp.patch`](patches/macflash-llama-cpp.patch) — Complete Patch 1–10 diff against `llama.cpp` `fdbe493884ea993bd5caf510827fc8acf5d29b3c`
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Patch 1–10 systems architecture & standalone Metal kernel design
-- [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — Complete verified benchmark tables & 256K scaling curves
-- [`scripts/bench_real_qwen4.py`](scripts/bench_real_qwen4.py) & [`scripts/repro/`](scripts/repro/) — XNU telemetry harness & A/B reproduction scripts
-- [`tests/test_patch8_abort_rollback.cpp`](tests/test_patch8_abort_rollback.cpp) — Atomic Layer-First abort/rollback regression test
-- `src/`, `include/`, `shaders/`, `benchmarks/`, `tools/` — Standalone Metal micro-benchmark prototypes (`make`)
+**Browser chat** is available at `http://127.0.0.1:8080/` when the build includes the llama.cpp web UI. If that page returns 404, check `curl http://127.0.0.1:8080/health` for `{"status":"ok"}` and use the API.
 
-## License & Contributing
+## Memory and context
 
-MIT License — see [LICENSE](LICENSE) and [CONTRIBUTING.md](CONTRIBUTING.md).
+The default `balanced` profile uses the GGUF metadata, unified memory and Metal's recommended working set to choose a context size, an expert cache and whether to enable native MTP-3 speculative decoding. These are **planner outputs** for the two shards above. Only the 24 GB configuration has been benchmarked here.
+
+| Unified memory | Auto context | Expert placement | MTP-3 |
+| --- | ---: | --- | :---: |
+| 16 GB | 64K | 5 layers pinned + 3,648 MiB cache | Off |
+| 24 GB | 256K | 8 layers pinned + 5,888 MiB cache | On |
+| 36 or 64 GB | 256K | All routed experts on GPU | On |
+
+For the automatic 256K plan on the tested Mac, omit `--profile eco --ctx 32768`. If memory pressure rises, try `--mtp off --batch 4096`. Place MacFlash options **before** the model path for `run` and `serve`.
+
+```bash
+./macflash serve --dry-run --alias qwen4-35b-a3b "$MODEL"
+./macflash plan --ram-gib 16 "$MODEL"
+./macflash bench --mtp off -n 256 "$MODEL"
+```
+
+The first two commands preview settings without loading weights. The benchmark loads the model, so stop any running server first.
+
+### Other models
+
+The planner can inspect other GGUF files. Qwen4-35B-A3B UD-IQ4_XS is the tested configuration. Layer-first prefill and cross-layer expert prefetch currently target `qwen4exp`. For other MoE models, `./macflash calibrate "$MODEL"` can profile which layers to keep resident. [Share a hardware or model result](CONTRIBUTING.md).
+
+## Measured performance
+
+Apple M4 Pro, 24 GB unified memory, Qwen4-35B-A3B UD-IQ4_XS, Q4_0 main KV cache. These runs used a 262,144-token window. **Input length** is the actual prompt size. Prefill measures prompt processing and decode measures generation.
+
+| Workload | Input length | MTP-3 | Prefill (tok/s) | Decode (tok/s) | Peak process footprint |
+| --- | ---: | :---: | ---: | ---: | ---: |
+| Short completion | 20 | Off | 21.94 | 27.31 | 7.93 GiB |
+| Code prompt, both markers recovered | 26,252 | Off | 357.91 | 24.58 | 9.30 GiB |
+| Server, cold prompt | 26,275 | On | 293.19 | 29.93 | 9.97 GiB |
+| Capacity test | 257,710 | Off | 301.07 | — | 9.83 GiB |
+
+These are separate runs with different batches and prompts. The capacity test finished prefill in 14 min 16 s without a context shift or out-of-memory error. Generation ended after eight decode steps and returned none of the three requested markers. This run establishes input capacity only.
+
+**The trade-off is SSD traffic.** The 26K and 257K completion runs read 20.45 and 64.73 GiB respectively through the MoE reader. Peak process footprint, RSS and Metal allocations measure different things. Swap depends on system load. [Benchmark methodology and historical runs](docs/BENCHMARKS.md) · [How the cache works](docs/ARCHITECTURE.md)
+
+## Development
+
+The [Python launcher](macflash) builds the patched inference engine through `./macflash install`. Running `make` builds standalone Metal experiments. See the [contribution guide](CONTRIBUTING.md), [benchmark scripts](scripts/repro/) and [MIT license](LICENSE).
