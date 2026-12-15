@@ -1,0 +1,21 @@
+# Upstream llama.cpp checkout & compiled engine (fetched/built by `./macflash install`)
+third_party/
+
+# Standalone Metal micro-benchmark build outputs
+build/
+
+# Runtime KV slot caches & local benchmark logs
+var/
+
+# Model weights & temporary logs
+*.gguf
+*.bin
+*.log
+*.bak
+
+# Python & macOS clutter
+__pycache__/
+*.py[cod]
+.DS_Store
+.vscode/
+.idea/

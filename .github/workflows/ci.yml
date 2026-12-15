@@ -1,0 +1,29 @@
+name: MacFlash Apple Silicon CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  build-and-verify:
+    runs-on: macos-15
+    steps:
+      - name: Checkout MacFlash
+        uses: actions/checkout@v4
+
+      - name: Verify Python CLI & telemetry scripts
+        run: |
+          python3 -m py_compile macflash scripts/bench_real_qwen4.py
+          chmod +x macflash
+          ./macflash --help
+          ./macflash doctor
+
+      - name: Clone pinned llama.cpp, apply Patch 1-10, and build Metal targets
+        run: |
+          ./macflash install --jobs 4
+
+      - name: Build standalone Metal micro-benchmarks (-Wall -Wextra)
+        run: |
+          make clean
+          make
