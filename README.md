@@ -178,4 +178,7 @@ These runs used a 24 GB M4 Pro, Qwen4-35B-A3B UD-IQ4_XS and a Q4_0 main KV cache
 
 Use `./macflash install` to build the patched inference engine. Running `make` builds standalone Metal experiments. Contributions with measurements from other Macs or models are welcome.
 
-[贡献指南 · Contributing](CONTRIBUTING.md) · [测试脚本 · Scripts](scripts/repro/) · [构建状态 · CI](https://github.com/Miracleofwinds/macflash/actions/workflows/ci.yml) · [许可证 · MIT](LICENSE)
+[贡献指南 · Contributing](CONTRIBUTING.md) · [测试脚本 · Scripts](scripts/repro/) · [构建状态 · CI](https://github.com/Miracleofwinds/macflash/actions/workflows/ci.yml) · [社区 · LINUX DO](https://linux.do) · [许可证 · MIT](LICENSE)
+
+本项目在 [LINUX DO](https://linux.do) 社区分享并接受社区交流与反馈。<br>
+Shared with and supported by the [LINUX DO](https://linux.do) community.
