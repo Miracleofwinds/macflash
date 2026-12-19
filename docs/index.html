@@ -1,0 +1,959 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>MacFlash — Memory-First MoE Inference Engine for Apple Silicon</title>
+<meta name="description" content="Run 32 GB-class MoE models locally on a 24 GB Apple Silicon Mac. Zero-dependency multi-model server extending llama.cpp with Metal+SSD streaming, 256K context, OpenAI & Anthropic APIs, and 98.8 ms live elastic memory shrinking."/>
+<meta property="og:title" content="MacFlash — Apple Silicon MoE Inference Engine"/>
+<meta property="og:description" content="Run 32 GB-class MoE models on a 24 GB Mac. 256K context, OpenAI + Anthropic /v1/messages, SSD prompt cache, and 98.8 ms live elastic memory shrinking."/>
+<meta property="og:type" content="website"/>
+<meta property="og:url" content="https://miracleofwinds.github.io/macflash/"/>
+<style>
+  :root {
+    --bg: #080a0f;
+    --surface: #0f131c;
+    --surface-2: #141925;
+    --border: #1e2536;
+    --border-hover: #2f3b54;
+    --text: #eef2fa;
+    --muted: #8c97ae;
+    --dim: #5d677c;
+    --accent: #58a6ff;
+    --accent-soft: rgba(88, 166, 255, 0.12);
+    --green: #38d39f;
+    --green-soft: rgba(56, 211, 159, 0.12);
+    --amber: #f2b94b;
+    --violet: #a78bfa;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(900px 420px at 50% -120px, rgba(88, 166, 255, 0.11), transparent 70%),
+      var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: inherit; text-decoration: none; }
+
+  .container {
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 0 22px;
+  }
+
+  /* Nav */
+  nav {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    background: rgba(8, 10, 15, 0.78);
+    border-bottom: 1px solid rgba(30, 37, 54, 0.75);
+  }
+  .nav-inner {
+    height: 58px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 650;
+    font-size: 15px;
+    letter-spacing: -0.02em;
+  }
+  .brand-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 12px rgba(88, 166, 255, 0.8);
+  }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .nav-links a:hover { color: var(--text); }
+  .lang-btn {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-family: var(--mono);
+    cursor: pointer;
+    transition: border-color .15s;
+  }
+  .lang-btn:hover { border-color: var(--border-hover); }
+
+  /* Hero */
+  .hero {
+    padding: 76px 0 46px;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 20px;
+  }
+  .eyebrow strong { color: var(--green); font-weight: 600; }
+  h1 {
+    margin: 0 0 16px;
+    font-size: clamp(32px, 5.2vw, 50px);
+    line-height: 1.08;
+    letter-spacing: -0.035em;
+    font-weight: 700;
+    max-width: 780px;
+  }
+  .lead {
+    margin: 0 0 28px;
+    font-size: 16.5px;
+    color: var(--muted);
+    max-width: 680px;
+  }
+  .lead strong { color: var(--text); font-weight: 550; }
+  .cta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 34px;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 550;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    transition: border-color .15s, background .15s, transform .12s;
+  }
+  .btn:hover { border-color: var(--border-hover); background: var(--surface-2); }
+  .btn.primary {
+    background: var(--text);
+    color: #080a0f;
+    border-color: var(--text);
+  }
+  .btn.primary:hover { background: #dbe4f5; border-color: #dbe4f5; }
+
+  /* Quickstart terminal card */
+  .code-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(20, 25, 37, 0.7);
+    flex-wrap: wrap;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .tab {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    padding: 5px 10px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    cursor: pointer;
+    font-family: var(--sans);
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active {
+    background: var(--surface-2);
+    border-color: var(--border-hover);
+    color: var(--text);
+  }
+  .copy-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-family: var(--mono);
+    cursor: pointer;
+  }
+  .copy-btn:hover { color: var(--text); border-color: var(--border-hover); }
+  pre.code-body {
+    margin: 0;
+    padding: 16px 18px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.65;
+    color: #d6e2f8;
+  }
+
+  /* KPI Strip */
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin: 26px 0 0;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 15px 16px;
+  }
+  .kpi-num {
+    font-size: 23px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-num.green { color: var(--green); }
+  .kpi-num.accent { color: var(--accent); }
+  .kpi-label {
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-top: 3px;
+  }
+
+  /* Sections */
+  section {
+    padding: 52px 0 0;
+  }
+  .sec-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 22px;
+    letter-spacing: -0.025em;
+    font-weight: 650;
+  }
+  .sec-sub {
+    margin: 4px 0 0;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  /* Interactive Planner */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+  }
+  .planner-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .seg {
+    display: inline-flex;
+    background: #0a0d14;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 3px;
+  }
+  .seg button {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    padding: 7px 13px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-family: var(--mono);
+    cursor: pointer;
+    transition: background .15s, color .15s;
+  }
+  .seg button.active {
+    background: var(--surface-2);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--border-hover);
+  }
+  .shrink-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: 9px;
+    border: 1px solid rgba(56, 211, 159, 0.35);
+    background: var(--green-soft);
+    color: var(--green);
+    font-size: 12.5px;
+    font-family: var(--mono);
+    cursor: pointer;
+    transition: background .15s, border-color .15s;
+  }
+  .shrink-toggle[aria-pressed="true"] {
+    background: rgba(56, 211, 159, 0.24);
+    border-color: var(--green);
+  }
+  .shrink-toggle:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    border-color: var(--border);
+    background: transparent;
+    color: var(--dim);
+  }
+
+  .bar-track {
+    height: 16px;
+    border-radius: 999px;
+    background: #0a0d14;
+    border: 1px solid var(--border);
+    overflow: hidden;
+    display: flex;
+    margin-bottom: 12px;
+  }
+  .bar-seg {
+    height: 100%;
+    transition: width 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .bar-os { background: #3b4660; }
+  .bar-fixed { background: var(--accent); }
+  .bar-moe { background: var(--green); }
+  .bar-free { background: transparent; }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 18px;
+    font-family: var(--mono);
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+
+  .plan-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .plan-item {
+    background: #0b0e16;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 13px;
+  }
+  .plan-k { font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+  .plan-v { font-size: 14px; font-weight: 600; font-family: var(--mono); }
+  .plan-note {
+    margin: 14px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-family: var(--mono);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .badge.measured {
+    color: var(--green);
+    border-color: rgba(56, 211, 159, 0.35);
+    background: var(--green-soft);
+  }
+
+  /* Table */
+  .table-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    min-width: 620px;
+  }
+  th, td {
+    padding: 13px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  tr:last-child td { border-bottom: none; }
+  th {
+    font-size: 12px;
+    font-weight: 550;
+    color: var(--muted);
+    background: rgba(20, 25, 37, 0.55);
+  }
+  td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  td.strong { font-weight: 600; color: var(--text); }
+  .caveat {
+    margin: 12px 2px 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  /* Capabilities */
+  .cards-4 {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+  .cap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px 20px;
+  }
+  .cap-tag {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--accent);
+    margin-bottom: 6px;
+  }
+  .cap h3 {
+    margin: 0 0 6px;
+    font-size: 15.5px;
+    font-weight: 620;
+    letter-spacing: -0.015em;
+  }
+  .cap p {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+
+  /* Footer */
+  footer {
+    margin-top: 68px;
+    padding: 26px 0 44px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .foot-links {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .foot-links a:hover { color: var(--text); }
+
+  @media (max-width: 760px) {
+    .hero { padding-top: 48px; }
+    .kpis, .plan-grid { grid-template-columns: repeat(2, 1fr); }
+    .cards-4 { grid-template-columns: 1fr; }
+    .nav-links a.hide-sm { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="container nav-inner">
+    <a class="brand" href="#">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span>MacFlash</span>
+    </a>
+    <div class="nav-links">
+      <a class="hide-sm" href="#planner" data-i18n="navPlanner">Memory Planner</a>
+      <a class="hide-sm" href="#benchmarks" data-i18n="navBench">Benchmarks</a>
+      <a class="hide-sm" href="#architecture" data-i18n="navArch">Architecture</a>
+      <a href="https://github.com/Miracleofwinds/macflash" target="_blank" rel="noopener">GitHub</a>
+      <button class="lang-btn" id="lang-toggle" type="button">中文</button>
+    </div>
+  </div>
+</nav>
+
+<main class="container">
+  <header class="hero">
+    <div class="eyebrow">
+      <strong>v0.2.0</strong>
+      <span>Apple Silicon · macOS 14+ (M1–M4) · MIT</span>
+    </div>
+    <h1 data-i18n="heroTitle">Run 32 GB MoE models on a 24 GB Mac.</h1>
+    <p class="lead" data-i18n="heroLead">
+      Memory-first inference engine and zero-dependency multi-model server extending <strong>llama.cpp</strong>.
+      Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong>,
+      and elastically shrink cache memory in <strong>98.8 ms without restarting</strong>.
+    </p>
+    <div class="cta-row">
+      <a class="btn primary" href="https://github.com/Miracleofwinds/macflash/releases/tag/v0.2.0" target="_blank" rel="noopener" data-i18n="ctaDownload">Download v0.2.0 (arm64)</a>
+      <a class="btn" href="https://github.com/Miracleofwinds/macflash" target="_blank" rel="noopener" data-i18n="ctaRepo">View on GitHub</a>
+      <a class="btn" href="https://github.com/Miracleofwinds/macflash/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener" data-i18n="ctaBench">Full Benchmarks</a>
+    </div>
+
+    <div class="code-card">
+      <div class="code-head">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-cmd="release" type="button" data-i18n="tabRelease">Prebuilt Release</button>
+          <button class="tab" data-cmd="claude" type="button">Claude Code</button>
+          <button class="tab" data-cmd="openai" type="button">OpenAI / Cursor</button>
+          <button class="tab" data-cmd="source" type="button" data-i18n="tabSource">From Source</button>
+        </div>
+        <button class="copy-btn" id="copy-cmd" type="button" data-i18n="copy">Copy</button>
+      </div>
+      <pre class="code-body" id="cmd-pre"></pre>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi">
+        <div class="kpi-num accent">358 tok/s</div>
+        <div class="kpi-label" data-i18n="kpi1">26.2K prompt prefill (M4 Pro)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-num">34.9 tok/s</div>
+        <div class="kpi-label" data-i18n="kpi2">Warm decode w/ MTP-3</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-num">9.30 GiB</div>
+        <div class="kpi-label" data-i18n="kpi3">Peak footprint (29.8 GiB model)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-num green">-3.93 GiB</div>
+        <div class="kpi-label" data-i18n="kpi4">Live shrink in 98.8 ms (Patch 14)</div>
+      </div>
+    </div>
+  </header>
+
+  <section id="planner">
+    <div class="sec-head">
+      <div>
+        <h2 data-i18n="plannerTitle">Unified Memory Auto-Planner</h2>
+        <p class="sec-sub" data-i18n="plannerSub">Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB on disk).</p>
+      </div>
+      <span class="badge measured" id="plan-badge">Benchmarked on 24 GB M4 Pro</span>
+    </div>
+
+    <div class="panel">
+      <div class="planner-controls">
+        <div class="seg" role="group" aria-label="Mac unified memory">
+          <button type="button" data-ram="16">16 GB</button>
+          <button type="button" data-ram="24" class="active">24 GB</button>
+          <button type="button" data-ram="36">36 GB</button>
+          <button type="button" data-ram="64">64 GB</button>
+        </div>
+        <button type="button" class="shrink-toggle" id="shrink-btn" aria-pressed="false" data-i18n="shrinkBtn">
+          Simulate Patch 14 Live Shrink
+        </button>
+      </div>
+
+      <div class="bar-track" aria-hidden="true">
+        <div class="bar-seg bar-os" id="b-os"></div>
+        <div class="bar-seg bar-fixed" id="b-fixed"></div>
+        <div class="bar-seg bar-moe" id="b-moe"></div>
+        <div class="bar-seg bar-free" id="b-free"></div>
+      </div>
+
+      <div class="legend" id="bar-legend"></div>
+
+      <div class="plan-grid">
+        <div class="plan-item">
+          <div class="plan-k" data-i18n="plCtx">Context Window</div>
+          <div class="plan-v" id="pv-ctx">256K</div>
+        </div>
+        <div class="plan-item">
+          <div class="plan-k" data-i18n="plPlacement">Expert Placement</div>
+          <div class="plan-v" id="pv-place">8L pin + 5,888 MiB</div>
+        </div>
+        <div class="plan-item">
+          <div class="plan-k">MTP-3</div>
+          <div class="plan-v" id="pv-mtp">ON</div>
+        </div>
+        <div class="plan-item">
+          <div class="plan-k" data-i18n="plFootprint">OS Reserve / Footprint</div>
+          <div class="plan-v" id="pv-fp">4.0 GiB / 9.3 GiB</div>
+        </div>
+      </div>
+
+      <div class="plan-note">
+        <span id="plan-note-text"></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="benchmarks">
+    <div class="sec-head">
+      <div>
+        <h2 data-i18n="benchTitle">Measured Performance</h2>
+        <p class="sec-sub" data-i18n="benchSub">24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 context window · Q4_0 KV cache.</p>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="thWork">Workload</th>
+            <th class="num" data-i18n="thTok">Prompt</th>
+            <th class="num">MTP-3</th>
+            <th class="num" data-i18n="thPP">Prefill</th>
+            <th class="num" data-i18n="thTG">Decode</th>
+            <th class="num" data-i18n="thPeak">Footprint</th>
+          </tr>
+        </thead>
+        <tbody id="bench-body"></tbody>
+      </table>
+    </div>
+    <p class="caveat" data-i18n="benchCaveat">
+      Honest tradeoffs: cold-expert streaming read 20.45 GiB (26K run) and 64.73 GiB (257K run) directly from NVMe.
+      The 257,710-token run establishes input capacity only (generation stopped after 8 steps without returning the 3 needles).
+    </p>
+  </section>
+
+  <section id="architecture">
+    <div class="sec-head">
+      <div>
+        <h2 data-i18n="archTitle">Engine Architecture (Patch 1–14)</h2>
+        <p class="sec-sub" data-i18n="archSub">Built directly on pinned llama.cpp + pure Python 3.9+ stdlib. No external runtime dependencies.</p>
+      </div>
+    </div>
+
+    <div class="cards-4">
+      <div class="cap">
+        <div class="cap-tag">PATCH 1–12 · STREAMING &amp; PREFILL</div>
+        <h3 data-i18n="c1Title">F_NOCACHE NVMe + Layer-First Prefill</h3>
+        <p data-i18n="c1Desc">Streams cold MoE experts without polluting macOS page cache, adds 40+ arch cross-layer look-ahead prefetch and Metal 0-miss inline dispatch chaining, and generalizes Layer-First prefill to qwen4exp, qwen3moe, openai-moe, qwen35moe, and deepseek2.</p>
+      </div>
+      <div class="cap">
+        <div class="cap-tag">PATCH 14 · ELASTIC MEMORY</div>
+        <h3 data-i18n="c2Title">98.8 ms Live Cache Shrinking</h3>
+        <p data-i18n="c2Desc">Compacts highest-CRF hot experts into head slots, spills RAM prefix states to SSD, and releases tail pages via madvise(MADV_FREE_REUSABLE). Driven by an AIMD hysteresis controller with strict OS reserve floors.</p>
+      </div>
+      <div class="cap">
+        <div class="cap-tag">PATCH 13 · TWO-TIER CACHE</div>
+        <h3 data-i18n="c3Title">Persistent SSD Prompt Cache</h3>
+        <p data-i18n="c3Desc">Spills cold or oversized prompt states (including hybrid recurrent checkpoints) to MFPC0002 .mfcache files with version &amp; MTP isolation. Restores 258 MiB states in 79.6 ms and re-indexes across restarts in 0.63 ms.</p>
+      </div>
+      <div class="cap">
+        <div class="cap-tag">ZERO-DEP DAEMON · /UI &amp; API</div>
+        <h3 data-i18n="c4Title">Multi-Model OpenAI &amp; Anthropic Server</h3>
+        <p data-i18n="c4Desc">Auto-discovers local, LM Studio, and Hugging Face GGUFs. Serves /v1/chat/completions, /v1/messages (Claude Code), embeddings, rerank, embedded /ui console, and online MoE pin learning from /metrics.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>MacFlash · MIT License</span>
+    <div class="foot-links">
+      <a href="https://github.com/Miracleofwinds/macflash" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/Miracleofwinds/macflash/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/Miracleofwinds/macflash/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>
+      <a href="https://github.com/Miracleofwinds/macflash/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener">Benchmarks</a>
+      <a href="https://linux.do" target="_blank" rel="noopener">LINUX DO</a>
+    </div>
+  </footer>
+</main>
+
+<script>
+const COMMANDS = {
+  release: `tar -xzf macflash-v0.2.0-darwin-arm64.tar.gz
+cd macflash-v0.2.0-darwin-arm64
+./macflash doctor --strict
+./macflash pull qwen4-35b
+./macflash up              # Console: http://127.0.0.1:8000/ui`,
+  claude: `export ANTHROPIC_BASE_URL=http://127.0.0.1:8000
+export ANTHROPIC_API_KEY=macflash
+# Connects directly to POST /v1/messages (SSE supported)`,
+  openai: `export OPENAI_BASE_URL=http://127.0.0.1:8000/v1
+export OPENAI_API_KEY=macflash
+# Supports /v1/chat/completions, /v1/embeddings, /v1/rerank`,
+  source: `git clone --depth 1 https://github.com/Miracleofwinds/macflash.git
+cd macflash
+./macflash install --jobs 4
+./macflash doctor --strict
+./macflash up`
+};
+
+const PLANS = {
+  16: {
+    ram: 16, os: 3.25, fixed: 2.3, moe: 4.5,
+    ctx: '64K', mtp: 'OFF', measured: false,
+    place: { en: '5L pin + 3,648 MiB', zh: '5 层常驻 + 3,648 MiB' },
+    fp: { en: '3.25 GiB OS floor', zh: '3.25 GiB 系统预留' },
+    note: {
+      en: 'Planner output for 16 GB unified memory (not yet hardware-benchmarked).',
+      zh: '16 GB 统一内存的自动规划结果（尚未做 16 GB 实机基准测试）。'
+    }
+  },
+  24: {
+    ram: 24, os: 4.0, fixed: 2.6, moe: 5.75,
+    shrunkFixed: 2.31, shrunkMoe: 2.0,
+    ctx: '256K', mtp: 'ON', measured: true,
+    place: { en: '8L pin + 5,888 MiB', zh: '8 层常驻 + 5,888 MiB' },
+    placeShrunk: { en: '8L pin + 2,047 MiB (hot)', zh: '8 层常驻 + 2,047 MiB (热缩)' },
+    fp: { en: '4.0 GiB / 9.30 GiB peak', zh: '4.0 GiB 预留 / 9.30 GiB 峰值' },
+    fpShrunk: { en: '4.31 GiB (-3.93 GiB in 98.8 ms)', zh: '4.31 GiB (98.8 ms 释放 3.93 GiB)' },
+    note: {
+      en: 'Measured on 24 GB M4 Pro: 358 tok/s 26K prefill, 34.9 tok/s MTP-3 decode, 9.19–9.30 GiB footprint.',
+      zh: '24 GB M4 Pro 实测：26K 预填充 358 tok/s，MTP-3 生成 34.9 tok/s，峰值占用 9.19–9.30 GiB。'
+    },
+    noteShrunk: {
+      en: 'Patch 14 live shrink: compacted 872 CRF hot experts, spilled 191 MiB prefix cache to SSD, reclaimed 3.93 GiB in 98.77 ms (100% greedy parity).',
+      zh: 'Patch 14 实测热缩：按 CRF 迁移 872 个热点专家，191 MiB 前缀缓存溢写 SSD，98.77 ms 净释放 3.93 GiB，贪心输出 100% 一致。'
+    }
+  },
+  36: {
+    ram: 36, os: 4.5, fixed: 4.8, moe: 22.0,
+    ctx: '256K', mtp: 'ON', measured: false,
+    place: { en: '100% GPU resident', zh: '全部路由专家常驻 GPU' },
+    fp: { en: '4.5 GiB OS floor', zh: '4.5 GiB 系统预留' },
+    note: {
+      en: 'Planner output for 36 GB Macs: full routed expert residency without SSD streaming.',
+      zh: '36 GB 机型自动规划：全部路由专家常驻 GPU，无需 SSD 按需读取。'
+    }
+  },
+  64: {
+    ram: 64, os: 5.5, fixed: 5.2, moe: 22.0,
+    ctx: '256K', mtp: 'ON', measured: false,
+    place: { en: '100% GPU resident', zh: '全部路由专家常驻 GPU' },
+    fp: { en: '5.5 GiB OS floor', zh: '5.5 GiB 系统预留' },
+    note: {
+      en: 'Planner output for 64 GB Macs: full residency with ample headroom for multi-model serving.',
+      zh: '64 GB 机型自动规划：全量常驻，且留有充足余量并发驻留多模型。'
+    }
+  }
+};
+
+const BENCH_ROWS = {
+  en: [
+    ['Short completion', '20', 'Off', '21.9 tok/s', '27.3 tok/s', '7.93 GiB'],
+    ['Code retrieval (2/2 needles)', '26,252', 'Off', '357.9 tok/s', '24.6 tok/s', '9.30 GiB'],
+    ['Warm daemon (OpenAI SSE)', '40', 'On', '37.6 tok/s', '34.9 tok/s', '9.19 GiB'],
+    ['256K capacity test (input only)', '257,710', 'Off', '301.1 tok/s', '—', '9.83 GiB'],
+    ['Patch 14 live hot shrink + spill', 'Live', 'Off', '98.77 ms shrink', '100% parity', '8.24 → 4.31 GiB']
+  ],
+  zh: [
+    ['短文本补全', '20', '关', '21.9 tok/s', '27.3 tok/s', '7.93 GiB'],
+    ['代码检索（命中 2/2 标记）', '26,252', '关', '357.9 tok/s', '24.6 tok/s', '9.30 GiB'],
+    ['多模型常驻热请求（OpenAI SSE）', '40', '开', '37.6 tok/s', '34.9 tok/s', '9.19 GiB'],
+    ['256K 窗口容量测试（仅验证输入）', '257,710', '关', '301.1 tok/s', '—', '9.83 GiB'],
+    ['Patch 14 不重启弹性热缩', '运行中', '关', '98.77 ms 释放', '100% 贪心一致', '8.24 → 4.31 GiB']
+  ]
+};
+
+const I18N = {
+  en: {
+    navPlanner: 'Memory Planner', navBench: 'Benchmarks', navArch: 'Architecture',
+    heroTitle: 'Run 32 GB MoE models on a 24 GB Mac.',
+    heroLead: 'Memory-first inference engine and zero-dependency multi-model server extending <strong>llama.cpp</strong>. Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong>, and elastically shrink cache memory in <strong>98.8 ms without restarting</strong>.',
+    ctaDownload: 'Download v0.2.0 (arm64)', ctaRepo: 'View on GitHub', ctaBench: 'Full Benchmarks',
+    tabRelease: 'Prebuilt Release', tabSource: 'From Source', copy: 'Copy', copied: 'Copied',
+    kpi1: '26.2K prompt prefill (M4 Pro)', kpi2: 'Warm decode w/ MTP-3', kpi3: 'Peak footprint (29.8 GiB model)', kpi4: 'Live shrink in 98.8 ms (Patch 14)',
+    plannerTitle: 'Unified Memory Auto-Planner',
+    plannerSub: 'Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB on disk).',
+    shrinkBtn: 'Simulate Patch 14 Live Shrink', shrinkBtnOn: 'Shrunk (-3.93 GiB) · Click to Grow',
+    plCtx: 'Context Window', plPlacement: 'Expert Placement', plFootprint: 'OS Reserve / Footprint',
+    benchTitle: 'Measured Performance',
+    benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 context window · Q4_0 KV cache.',
+    thWork: 'Workload', thTok: 'Prompt', thPP: 'Prefill', thTG: 'Decode', thPeak: 'Footprint',
+    benchCaveat: 'Honest tradeoffs: cold-expert streaming read 20.45 GiB (26K run) and 64.73 GiB (257K run) directly from NVMe. The 257,710-token run establishes input capacity only (generation stopped after 8 steps without returning the 3 needles).',
+    archTitle: 'Engine Architecture (Patch 1–14)',
+    archSub: 'Built directly on pinned llama.cpp + pure Python 3.9+ stdlib. No external runtime dependencies.',
+    c1Title: 'F_NOCACHE NVMe + Layer-First Prefill',
+    c1Desc: 'Streams cold MoE experts without polluting macOS page cache, adds 40+ arch cross-layer look-ahead prefetch and Metal 0-miss inline dispatch chaining, and generalizes Layer-First prefill to qwen4exp, qwen3moe, openai-moe, qwen35moe, and deepseek2.',
+    c2Title: '98.8 ms Live Cache Shrinking',
+    c2Desc: 'Compacts highest-CRF hot experts into head slots, spills RAM prefix states to SSD, and releases tail pages via madvise(MADV_FREE_REUSABLE). Driven by an AIMD hysteresis controller with strict OS reserve floors.',
+    c3Title: 'Persistent SSD Prompt Cache',
+    c3Desc: 'Spills cold or oversized prompt states (including hybrid recurrent checkpoints) to MFPC0002 .mfcache files with version & MTP isolation. Restores 258 MiB states in 79.6 ms and re-indexes across restarts in 0.63 ms.',
+    c4Title: 'Multi-Model OpenAI & Anthropic Server',
+    c4Desc: 'Auto-discovers local, LM Studio, and Hugging Face GGUFs. Serves /v1/chat/completions, /v1/messages (Claude Code), embeddings, rerank, embedded /ui console, and online MoE pin learning from /metrics.',
+    badgeMeasured: 'Benchmarked on 24 GB M4 Pro', badgePlanner: 'Planner Output',
+    legOs: 'OS Reserve', legFixed: 'Non-MoE + KV', legMoe: 'MoE Cache', legFree: 'Headroom'
+  },
+  zh: {
+    navPlanner: '内存规划', navBench: '性能实测', navArch: '技术架构',
+    heroTitle: '在 24 GB Mac 上本地跑 32 GB 级 MoE。',
+    heroLead: '基于 <strong>llama.cpp</strong> 深度定制的 Apple Silicon 内存优先推理引擎与零依赖多模型服务。冷门专家经 <strong>F_NOCACHE NVMe</strong> 直读，原生支持 <strong>OpenAI + Anthropic /v1/messages</strong>，并可在内存吃紧时 <strong>98.8 ms 不重启热缩缓存</strong>。',
+    ctaDownload: '下载 v0.2.0 预编译包 (arm64)', ctaRepo: '查看 GitHub', ctaBench: '完整实测报告',
+    tabRelease: '预编译包', tabSource: '源码编译', copy: '复制', copied: '已复制',
+    kpi1: '26.2K 代码预填充（M4 Pro）', kpi2: '开启 MTP-3 常驻生成速度', kpi3: '峰值占用（模型磁盘 29.8 GiB）', kpi4: 'Patch 14 不重启热缩（98.8 ms）',
+    plannerTitle: '统一内存自动规划',
+    plannerSub: '以 Qwen4-35B-A3B UD-IQ4_XS（磁盘 29.84 GiB）为例的默认 balanced 规划。',
+    shrinkBtn: '模拟 Patch 14 实时热缩', shrinkBtnOn: '已热缩 (-3.93 GiB) · 点击恢复',
+    plCtx: '上下文窗口', plPlacement: '专家分配策略', plFootprint: '系统预留 / 占用',
+    benchTitle: '实机性能数据',
+    benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 上下文窗口 · Q4_0 KV 缓存。',
+    thWork: '测试场景', thTok: '输入 Token', thPP: '预填充', thTG: '生成速度', thPeak: '物理占用',
+    benchCaveat: '客观权衡：26K 与 257K 测试中冷门专家直接从 SSD 分别读取了 20.45 GiB 与 64.73 GiB。257,710 token 测试仅验证输入容量（生成在 8 步后结束，未返回全部 3 个标记）。',
+    archTitle: '引擎架构（Patch 1–14）',
+    archSub: '基于固定版本 llama.cpp + 纯 Python 3.9+ 标准库构建，无额外运行时依赖。',
+    c1Title: 'F_NOCACHE SSD 流式读取 + Layer-First 预填充',
+    c1Desc: '绕过系统页缓存避免 Swap 抖动，跨层异步预取泛化至 40+ MoE 架构，Metal 端 0-Miss 内联查表减少同步，Layer-First 预填充支持 qwen4exp / qwen3moe / openai-moe / qwen35moe / deepseek2。',
+    c2Title: '98.8 ms 无重启弹性内存热缩',
+    c2Desc: '压力升高时按 CRF 热度将高频专家搬移至头部、前缀缓存溢写 SSD，并通过 madvise(MADV_FREE_REUSABLE) 即时归还尾部物理页，由 AIMD 双阈值控制器守护系统预留底线。',
+    c3Title: '两级持久化 SSD 前缀缓存',
+    c3Desc: '将冷前缀与混合循环状态溢写至 MFPC0002 .mfcache 文件，严格隔离模型版本与 MTP 开关。实测 79.6 ms 恢复 258 MiB 状态，重启后 0.63 ms 重建索引。',
+    c4Title: '零依赖多模型服务与 /ui 控制台',
+    c4Desc: '自动只读发现本地、LM Studio 与 HF 缓存 GGUF；原生提供 OpenAI、Anthropic /v1/messages（直连 Claude Code）、Embeddings、Rerank 与在线 MoE Pin 层自学习。',
+    badgeMeasured: '24 GB M4 Pro 实机验证', badgePlanner: '自动规划推算',
+    legOs: '系统预留', legFixed: '非 MoE + KV', legMoe: 'MoE 缓存', legFree: '剩余余量'
+  }
+};
+
+let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+let currentCmd = 'release';
+let currentRam = 24;
+let shrunk = false;
+
+function renderCode() {
+  document.getElementById('cmd-pre').textContent = COMMANDS[currentCmd];
+}
+
+function renderBench() {
+  const rows = BENCH_ROWS[lang];
+  const tb = document.getElementById('bench-body');
+  tb.innerHTML = rows.map(r => `<tr>
+    <td class="strong">${r[0]}</td>
+    <td class="num">${r[1]}</td>
+    <td class="num">${r[2]}</td>
+    <td class="num">${r[3]}</td>
+    <td class="num">${r[4]}</td>
+    <td class="num strong">${r[5]}</td>
+  </tr>`).join('');
+}
+
+function renderPlanner() {
+  const p = PLANS[currentRam];
+  const t = I18N[lang];
+  const isShrunk = (currentRam === 24 && shrunk);
+
+  const shrinkBtn = document.getElementById('shrink-btn');
+  shrinkBtn.disabled = currentRam !== 24;
+  shrinkBtn.setAttribute('aria-pressed', String(isShrunk));
+  shrinkBtn.textContent = isShrunk ? t.shrinkBtnOn : t.shrinkBtn;
+
+  const badge = document.getElementById('plan-badge');
+  badge.textContent = p.measured ? t.badgeMeasured : t.badgePlanner;
+  badge.className = 'badge' + (p.measured ? ' measured' : '');
+
+  const fixed = isShrunk ? p.shrunkFixed : p.fixed;
+  const moe = isShrunk ? p.shrunkMoe : p.moe;
+  const free = Math.max(0, p.ram - p.os - fixed - moe);
+
+  document.getElementById('b-os').style.width = `${(100 * p.os / p.ram).toFixed(1)}%`;
+  document.getElementById('b-fixed').style.width = `${(100 * fixed / p.ram).toFixed(1)}%`;
+  document.getElementById('b-moe').style.width = `${(100 * moe / p.ram).toFixed(1)}%`;
+  document.getElementById('b-free').style.width = `${(100 * free / p.ram).toFixed(1)}%`;
+
+  document.getElementById('bar-legend').innerHTML = `
+    <span><i class="swatch" style="background:#3b4660"></i>${t.legOs} ${p.os.toFixed(1)}G</span>
+    <span><i class="swatch" style="background:var(--accent)"></i>${t.legFixed} ${fixed.toFixed(1)}G</span>
+    <span><i class="swatch" style="background:var(--green)"></i>${t.legMoe} ${moe.toFixed(1)}G</span>
+    <span><i class="swatch" style="background:#1c2333"></i>${t.legFree} ${free.toFixed(1)}G</span>
+  `;
+
+  document.getElementById('pv-ctx').textContent = p.ctx;
+  document.getElementById('pv-place').textContent = isShrunk ? p.placeShrunk[lang] : p.place[lang];
+  document.getElementById('pv-mtp').textContent = p.mtp;
+  document.getElementById('pv-fp').textContent = isShrunk ? p.fpShrunk[lang] : p.fp[lang];
+  document.getElementById('plan-note-text').textContent = isShrunk ? p.noteShrunk[lang] : p.note[lang];
+}
+
+function applyLang() {
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  const t = I18N[lang];
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const k = el.getAttribute('data-i18n');
+    if (k === 'heroLead') el.innerHTML = t[k];
+    else if (t[k]) el.textContent = t[k];
+  });
+  document.getElementById('lang-toggle').textContent = lang === 'zh' ? 'EN' : '中文';
+  renderBench();
+  renderPlanner();
+}
+
+document.getElementById('lang-toggle').addEventListener('click', () => {
+  lang = lang === 'zh' ? 'en' : 'zh';
+  applyLang();
+});
+
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentCmd = btn.dataset.cmd;
+    renderCode();
+  });
+});
+
+document.getElementById('copy-cmd').addEventListener('click', async () => {
+  const btn = document.getElementById('copy-cmd');
+  try {
+    await navigator.clipboard.writeText(COMMANDS[currentCmd]);
+    btn.textContent = I18N[lang].copied;
+    setTimeout(() => { btn.textContent = I18N[lang].copy; }, 1400);
+  } catch (_) {}
+});
+
+document.querySelectorAll('.seg button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.seg button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentRam = Number(btn.dataset.ram);
+    if (currentRam !== 24) shrunk = false;
+    renderPlanner();
+  });
+});
+
+document.getElementById('shrink-btn').addEventListener('click', () => {
+  if (currentRam !== 24) return;
+  shrunk = !shrunk;
+  renderPlanner();
+});
+
+renderCode();
+applyLang();
+</script>
+</body>
+</html>
