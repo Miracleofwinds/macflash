@@ -1,0 +1,31 @@
+class Macflash < Formula
+  desc "Zero-config memory-first Apple Silicon MoE inference engine & multi-model server"
+  homepage "https://github.com/Miracleofwinds/macflash"
+  url "https://github.com/Miracleofwinds/macflash/releases/download/@TAG@/macflash-@TAG@-darwin-arm64.tar.gz"
+  sha256 "@SHA256@"
+  license "MIT"
+
+  depends_on arch: :arm64
+  depends_on :macos
+  depends_on "python@3.13"
+
+  def install
+    libexec.install "macflash", "macflash_pkg", "patches", "docs", "scripts", "third_party"
+    chmod 0755, libexec/"macflash"
+    (bin/"macflash").write_env_script libexec/"macflash", PATH: "#{Formula["python@3.13"].opt_bin}:${PATH}"
+  end
+
+  def caveats
+    <<~EOS
+      Start the full-auto multi-model daemon (OpenAI + Anthropic + Dashboard):
+        macflash up
+
+      Pull a model with automatic hardware-matched quantization:
+        macflash pull qwen4-35b
+    EOS
+  end
+
+  test do
+    system "#{bin}/macflash", "doctor", "--strict"
+  end
+end

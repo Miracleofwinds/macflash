@@ -1,27 +1,43 @@
-# MacFlash · 在 Apple Silicon 上运行 Qwen4
+# MacFlash · Apple Silicon 本地多模型推理服务
 
 [English](README.md) · [快速上手](#快速上手) · [性能数据](docs/BENCHMARKS.md) · [技术原理](docs/ARCHITECTURE.md) · [构建状态](https://github.com/Miracleofwinds/macflash/actions/workflows/ci.yml)
 
-**在 24 GB 内存的 Mac 上本地运行千问 Qwen4-35B-A3B。** 实测的 GGUF 模型文件约有 32 GB。MacFlash 基于 [llama.cpp](https://github.com/ggml-org/llama.cpp)，从 SSD 按需加载混合专家模型（MoE）的权重。常用专家留在 Metal 缓存里，其余专家用到时再从硬盘读取。你可以在终端聊天，也可以通过兼容 OpenAI 的 API 接入编程助手。
+**在 24 GB 内存的 Mac 上本地运行 32 GB 级 MoE 大模型与多模型服务。** MacFlash 基于 [llama.cpp](https://github.com/ggml-org/llama.cpp)，将高频 MoE 专家留在 Metal 缓存中、冷门专家经 `F_NOCACHE` 直接从 SSD 按需读取，支持两级 SSD 前缀缓存，并可在系统内存吃紧时**不重启、不断流地弹性热缩 MoE 缓存**。
 
-在 **24 GB M4 Pro** 上，处理 26,252 token 的代码输入时，预填充速度约为 **358 token/s**，关闭推测解码时生成速度为 **24.6 token/s**，进程峰值占用 **9.30 GiB**。另一次容量测试在 256K 窗口内处理了 **257,710 token** 的输入。[查看实测数据和限制](#实测表现)
+在 **24 GB M4 Pro** 上实测 Qwen4-35B-A3B（UD-IQ4_XS，磁盘约 32 GB）：处理 26,252 token 代码输入时，预填充 **358 token/s**、关闭推测解码生成 **24.6 token/s**（开启 MTP-3 达 **30–35 token/s**），进程峰值占用 **9.30 GiB**；256K 窗口容量测试处理了 **257,710 token** 输入；Patch 14 动态弹性缓存可在 **98.77 ms** 内不重启释放 **3.93 GiB** 物理内存，贪心输出 **100% 一致**。[查看实测数据和限制](#实测表现)
 
 ## 快速上手
 
-需要 Apple Silicon Mac、macOS 14 或更高版本、Xcode 命令行工具、Python 3 和 CMake。建议使用本地高速 SSD。示例中的模型权重约占 **32 GB 磁盘空间**，编译还需要额外空间。启动程序只用 Python 标准库。
+MacFlash 可管理多个 GGUF 模型，提供 OpenAI 兼容接口、Anthropic `/v1/messages`、向量和重排服务。可用功能取决于所选模型。启动器使用 Python 3.9 或更高版本的标准库。
 
-### 1. 编译 Metal 推理引擎
+### 安装或升级
 
-如果缺少 Xcode 命令行工具，运行 `xcode-select --install`。用 Homebrew 管理软件的用户可以运行 `brew install cmake` 安装 CMake。
+**使用预编译包**时，解压 [Releases](https://github.com/Miracleofwinds/macflash/releases) 中与你的 Apple Silicon Mac 兼容的 `darwin-arm64.tar.gz`，进入解压目录，运行 `./macflash doctor --strict`。升级时请先停止旧服务，再解压到新目录。保存在 `~/.macflash/models` 的模型可以继续使用。
+
+**从源码安装**需要 macOS 14 或更高版本、Xcode 命令行工具和 CMake。缺少工具时可运行 `xcode-select --install`，使用 Homebrew 的用户可运行 `brew install cmake`。
 
 ```bash
 git clone --depth 1 https://github.com/Miracleofwinds/macflash.git
 cd macflash
-./macflash doctor
 ./macflash install --jobs 4
+./macflash doctor --strict
 ```
 
-首次执行 `doctor` 时，看到 `NOT BUILT` 属于正常现象。安装程序会拉取[指定版本的 llama.cpp](https://github.com/ggml-org/llama.cpp/commit/fdbe493884ea993bd5caf510827fc8acf5d29b3c)，应用 [MacFlash 补丁](patches/macflash-llama-cpp.patch)并编译。模型权重需要单独下载。
+**已有源码安装**时，先停止原服务，在仓库目录执行 `git pull --ff-only`，再运行上面最后两条命令。安装器可自动迁移 `1245a26` 对应的原版补丁。若检测到冲突，会保留原文件。可用 `./macflash install --llama-dir third_party/llama-next` 单独编译，再用 `./macflash up --llama-dir third_party/llama-next` 启动。
+
+### 1. 启动多模型服务
+
+先用 `./macflash ls` 查看已有模型。MacFlash 会扫描自己的模型目录和常见的 LM Studio、Hugging Face 缓存目录。已有模型可跳过下载。把其他目录的模型加入服务时，可用 `./macflash up --model-dir "$HOME/Models"`。
+
+```bash
+./macflash pull qwen4-35b          # 根据硬件自动选择量化版本，下载前请预留足够的 SSD 空间
+./macflash up
+./macflash status
+```
+
+打开[控制台](http://127.0.0.1:8000/ui)查看模型、加载状态和内存。客户端使用 `./macflash ls` 列出的模型 ID。OpenAI 兼容客户端设置 `OPENAI_BASE_URL=http://127.0.0.1:8000/v1`，Anthropic 客户端设置 `ANTHROPIC_BASE_URL=http://127.0.0.1:8000`。
+
+用 `./macflash down` 停止后台服务。下方是直接指定 GGUF 的单模型用法，使用前请先关闭占用同一端口的服务。
 
 ### 2. 准备 GGUF 模型
 
@@ -64,22 +80,24 @@ MODEL="$HOME/Models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 看到 `model loaded` 后，**另开一个终端**，发一条消息试试。
 
 ```bash
-curl -fsS http://127.0.0.1:8080/v1/chat/completions \
+curl -fsS http://127.0.0.1:8000/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"qwen4-35b-a3b","messages":[{"role":"user","content":"请用一句话打个招呼。"}],"reasoning_effort":"off","max_tokens":64}'
 ```
 
 | 客户端设置 | 填写内容 |
 | --- | --- |
-| API 地址（Base URL） | `http://127.0.0.1:8080/v1` |
+| API 地址（Base URL） | `http://127.0.0.1:8000/v1` |
 | 模型名（Model ID） | `qwen4-35b-a3b` |
 | API Key | 可以留空。客户端要求必填时用 `local` |
 
 这个示例只监听本机，默认没有身份验证。在启动服务的终端按 **Ctrl+C** 停止。
 
-**浏览器聊天**需要编译时包含 llama.cpp 的网页资源。可以在浏览器打开 `http://127.0.0.1:8080/`。如果首页返回 404，运行 `curl http://127.0.0.1:8080/health`，看到 `{"status":"ok"}` 就可以继续用 API。
+**浏览器聊天**需要编译时包含 llama.cpp 的网页资源。可以在浏览器打开 `http://127.0.0.1:8000/`。如果首页返回 404，运行 `curl http://127.0.0.1:8000/health`，看到 `{"status":"ok"}` 就可以继续用 API。
 
 ## 内存和上下文怎么选
+
+加载新模型前，MacFlash 会为 macOS 预留内存。24 GB 机型的预留量为 4 GiB。使用 SSD 专家缓存时，如果降到模型的最低缓存预算后仍放不下，启动器会拒绝这次加载。可释放内存后重试，或在单模型模式下缩短 `--ctx`。这些预算基于估算，系统仍可能使用交换空间。
 
 默认的 `balanced` 配置会根据 GGUF 元数据、统一内存容量和 Metal 建议工作集大小，选择上下文长度、专家缓存和原生 MTP-3 推测解码设置。下表是使用上述两份权重生成的**配置方案**，其中只有 24 GB 机型做过实机性能测试。
 
@@ -101,7 +119,7 @@ curl -fsS http://127.0.0.1:8080/v1/chat/completions \
 
 ### 其他模型
 
-目前实测的是 Qwen4-35B-A3B UD-IQ4_XS。配置工具也能读取其他 GGUF，按层预填充和跨层专家预取目前针对 `qwen4exp`。使用其他 MoE 模型时，可通过 `./macflash calibrate "$MODEL"` 测量哪些层适合常驻。[欢迎分享你在其他机型或模型上的结果](CONTRIBUTING.md)。
+目前实测的是 Qwen4-35B-A3B UD-IQ4_XS。配置工具也能读取其他 GGUF。Patch 11 已将跨层专家预取（含在线命中率自动门控）泛化到 40+ 种 MoE 架构；Patch 12 已将按层预填充（含 `phys_footprint` 内存余量门控）扩展到 `qwen4exp`、`qwen3moe`、`openai-moe`、`qwen35moe` 和 `deepseek2`。通过 `macflash up` 运行时会自动从 `/metrics` 在线学习各层常驻权重分数；也可以继续使用 `./macflash calibrate "$MODEL"` 做离线测量。[欢迎分享你在其他机型或模型上的结果](CONTRIBUTING.md)。
 
 ## 实测表现
 
@@ -115,6 +133,8 @@ curl -fsS http://127.0.0.1:8080/v1/chat/completions \
 | 窗口容量测试 | 257,710 | 关 | 301.07 | — | 9.83 GiB |
 
 各项测试的提示词和批次设置不同。容量测试用了 14 分 16 秒完成预填充，没有内存溢出，也没有移动上下文窗口。模型在 8 个解码步后就结束了生成，未返回要求的 3 个标记。这次结果只能验证输入容量。
+
+**弹性内存热缩（Patch 14）：** 系统内存吃紧时，MacFlash 会先按 CRF 热度将高频专家迁移到缓存头部、将内存前缀缓存溢写到 SSD，再通过 `madvise(MADV_FREE_REUSABLE)` 归还尾部物理页。24 GB M4 Pro 实测中，无需重启服务即可在 **98.77 ms** 内将进程 `phys_footprint` 从 **8,441.73 MiB** 压降到 **4,412.45 MiB**（释放 **3.93 GiB**），压力缓解后 **0.51 ms** 恢复，全程贪心输出 **100% 一致**。
 
 **需要权衡的是 SSD 读取量。** 在 26K 和 257K 的两次补全测试中，MoE 模块分别直接读取了 20.45 GiB 和 64.73 GiB。进程物理占用、RSS 和 Metal 分配量的口径不同。系统 Swap 还受其他应用的影响。[测量方法和历史数据](docs/BENCHMARKS.md) · [专家缓存原理](docs/ARCHITECTURE.md)
 

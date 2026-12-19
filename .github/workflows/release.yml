@@ -1,0 +1,81 @@
+name: Release (macOS arm64)
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout MacFlash
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: command -v cmake >/dev/null || brew install cmake
+
+      - name: Build patched llama.cpp (Patch 1-14, Metal Release)
+        run: ./macflash install --portable -j $(sysctl -n hw.ncpu)
+
+      - name: Build standalone Metal prototypes
+        run: make
+
+      - name: Run Python unit tests
+        run: python3 -B -m unittest discover -s tests -v
+
+      - name: Run live prompt cache regression
+        run: bash tests/check_prompt_cache.sh
+
+      - name: Package release archive
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
+          DIST="macflash-${TAG}-darwin-arm64"
+          mkdir -p "${DIST}/third_party/llama.cpp/build/bin"
+          cp macflash LICENSE README.md README.zh-CN.md "${DIST}/"
+          cp -R macflash_pkg patches docs scripts "${DIST}/"
+          cp -P third_party/llama.cpp/build/bin/llama-server \
+                third_party/llama.cpp/build/bin/llama-cli \
+                third_party/llama.cpp/build/bin/llama-completion \
+                third_party/llama.cpp/build/bin/llama-tokenize \
+                third_party/llama.cpp/build/bin/*.dylib \
+                "${DIST}/third_party/llama.cpp/build/bin/"
+          COPYFILE_DISABLE=1 tar --exclude='__pycache__' --exclude='*.pyc' -czf "${DIST}.tar.gz" "${DIST}"
+          shasum -a 256 "${DIST}.tar.gz" > "${DIST}.tar.gz.sha256"
+          SHA="$(awk '{print $1}' "${DIST}.tar.gz.sha256")"
+          sed -e "s/@TAG@/$TAG/g" -e "s/@SHA256@/$SHA/g" packaging/homebrew/macflash.rb.in > macflash.rb
+          ruby -c macflash.rb
+
+      - name: Verify relocatable release archive
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          DIST="macflash-${TAG}-darwin-arm64"
+          VERIFY_DIR="$(mktemp -d /tmp/macflash-reloc-verify.XXXXXX)"
+          cleanup() {
+            if [ -d third_party/llama.cpp/build.hidden ] && [ ! -d third_party/llama.cpp/build ]; then
+              mv third_party/llama.cpp/build.hidden third_party/llama.cpp/build
+            fi
+            rm -rf "${VERIFY_DIR}"
+          }
+          trap cleanup EXIT
+          mv third_party/llama.cpp/build third_party/llama.cpp/build.hidden
+          shasum -a 256 -c "${DIST}.tar.gz.sha256"
+          tar -xzf "${DIST}.tar.gz" -C "${VERIFY_DIR}"
+          "${VERIFY_DIR}/${DIST}/macflash" doctor --strict
+          python3 -B tests/smoke_release.py "${VERIFY_DIR}/${DIST}/macflash"
+
+      - name: Upload GitHub Release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          files: |
+            macflash-*-darwin-arm64.tar.gz
+            macflash-*-darwin-arm64.tar.gz.sha256
+            macflash.rb

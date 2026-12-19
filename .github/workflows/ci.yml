@@ -15,7 +15,8 @@ jobs:
 
       - name: Verify Python CLI & telemetry scripts
         run: |
-          python3 -m py_compile macflash scripts/bench_real_qwen4.py
+          python3 -m py_compile macflash macflash_pkg/*.py scripts/bench_real_qwen4.py tests/*.py
+          python3 -m unittest discover -s tests -v
           chmod +x macflash
           ./macflash --help
 
@@ -38,9 +39,14 @@ jobs:
           chmod +x macflash
           ./macflash doctor
 
-      - name: Clone pinned llama.cpp, apply Patch 1-10, and build Metal targets
+      - name: Clone pinned llama.cpp, apply Patch 1-14, and build Metal targets
         run: |
           ./macflash install --jobs 4
+
+      - name: Verify the binaries and prompt cache
+        run: |
+          ./macflash doctor --strict
+          bash tests/check_prompt_cache.sh
 
       - name: Build standalone Metal micro-benchmarks (-Wall -Wextra)
         run: |

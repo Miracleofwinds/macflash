@@ -26,6 +26,36 @@ The [patch](../patches/macflash-llama-cpp.patch) targets [llama.cpp at fdbe493](
 | **Patch 8 & 8b** | Layer-First Super-Chunk Prefill + Cold Warmup | `qwen4exp` *(auto-fallback elsewhere)* | Inverts prefill to `for layer: stage 256 experts once → run all ubatches`, with atomic GPU recurrent-state rollback on abort and zero-SSD-read cold cache warmup (45K run, MoE reads fell from 1,191.88 to 24.46 GiB across several patch and batch changes). |
 | **Patch 9** | Cross-Layer Async Look-Ahead Expert Prefetch | `qwen4exp` *(auto-fallback elsewhere)* | Speculative next-layer router inside existing graph split overlaps 8-thread `pread` into a disjoint 28 MiB host pool (**+21–33% decode**, zero LRU pollution). |
 | **Patch 10** | Metal Inline 0-Miss Indirect-Dispatch Chaining | Shared MoE path | 40 KiB GPU cache-map mirror + `kernel_moe_inline_probe` chains up to 4 splits with hardware indirect-dispatch no-op traps on miss (`-47.7%` Metal syncs, `+6.6–9.2%` TPS, MTP-3 prefetch cap `max_pf=3`). |
+| **Patch 11** | Universal Look-Ahead Prefetch + Online Auto-Gate | Shared MoE path (`40+` archs) | Generic speculative next-layer router hook inside `build_moe_ffn()` for all non-`qwen4exp` MoE models, plus sliding-window precision auto-gate (auto-pauses for 2048 lookups if precision `< 15%`). |
+| **Patch 12** | Generic Layer-First Prefill + Memory Safety Gate | `qwen4exp`, `qwen3moe`, `openai-moe`, `qwen35moe`, `deepseek2` | Promotes `llama_model::layer_first_cfg` + `build_layer_graph()`, adds fused `gate_up_exps` staging, supports `kv`, `kv-iswa`, `hybrid`, and `hybrid-idx` memory contexts, and guards transient memory via `hw.memsize` / `phys_footprint` before allocating. |
+| **Patch 13** | Two-Tier RAM+SSD `F_NOCACHE` Prefix Cache + `/metrics` | `llama-server` (all models) | Spills cold/oversized prompt states (including hybrid checkpoints) to `MFPC0002` `.mfcache` files via `F_NOCACHE` + `F_RDAHEAD=0` with strict `-cram 0` (0 MiB RAM / SSD-only) enforcement, `compat_hash` + draft/MTP compatibility validation across restarts, and Prometheus `/metrics` MoE telemetry. |
+| **Patch 14** | Dynamic Elastic MoE Cache + Algorithmic Eviction Control | Shared MoE path + `llama-server` + Daemon | Virtual-contiguous, physical-elastic MoE cache (`set_active_budget_mib()` via Apple Silicon `madvise(MADV_FREE_REUSABLE/MADV_FREE_REUSE)` on unified-memory Metal buffers) with **CRF-Guided Hot-Expert Compaction**, **Scan-Resistant Prefill Tail Admission** (`n_tokens > 4` CRF cap), live `POST /macflash/memory` RAM-spill & resize endpoint, and an **AIMD + Dual-Threshold Hysteresis** daemon controller (`DynamicMemoryController`) enforcing two hard floors (`os_reserve_gib` and `model_min_moe_mib >= 1024 MiB`). |
+
+---
+
+## 0. Unified MacFlash Core Architecture (`macflash_pkg/`)
+
+The pure-stdlib Python daemon and CLI are structured into five composable core layers above a pluggable inference engine interface:
+
+```text
+MacFlash Menu Bar / Web UI (/ui) / CLI
+  │
+  ▼
+OpenAI (/v1/*) + Anthropic (/v1/messages) API
+  │
+  ▼
+MacFlash Core (macflash_pkg/)
+  ├── Model Registry     (gguf.py, registry.py)       — shards, mmproj refcounting, content fingerprints, managed ownership
+  ├── Capability Router  (router.py)                  — strict model resolution (404 on unknown) & route-to-role validation (400 on mismatch)
+  ├── Hardware Planner   (hardware.py, planner.py)    — Long-Context-First UMA budget, MLA/QSA/GQA KV reservation, pressure shedding
+  ├── Memory Manager     (memory_manager.py)          — EnginePool shared UMA budget, atomic in-flight leases, wait-for-idle queueing, strict 503 admission guard
+  └── Cache Manager      (cache_manager.py)           — version/MTP-isolated SSD prompt cache namespaces & unbiased full-layer online MoE pin learning
+  │
+  ▼
+Engine Interface (engine.py: EngineBackend ABC)
+  ├── LlamaCppEngine     (MacFlash-patched llama.cpp Metal + F_NOCACHE SSD)
+  └── [Future] MLX / custom Metal backends
+```
 
 ---
 

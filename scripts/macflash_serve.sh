@@ -11,7 +11,7 @@ set -euo pipefail
 #   8k-eco               : 8K ctx,   5120 MiB global MoE cache + -b 4096  -ub 512  (~5.4 GiB phys, 0 swap, fits 16 GB Macs)
 
 PROFILE="${1:-256k}"
-PORT="${MACFLASH_PORT:-8080}"
+PORT="${MACFLASH_PORT:-8000}"
 HOST="${MACFLASH_HOST:-127.0.0.1}"
 MTP="${MACFLASH_MTP:-1}"
 

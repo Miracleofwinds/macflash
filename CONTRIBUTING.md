@@ -1,6 +1,6 @@
 # Contributing to MacFlash
 
-Contributions are welcome — especially new MoE model calibrations, hardware telemetry cards across 16–128 GB Macs, and extending Patch 8 (Layer-First Prefill) / Patch 9 (Cross-Layer Look-Ahead) to additional `llama.cpp` MoE architectures (`qwen3moe`, `deepseek2`, `glm4moe`, `mixtral`).
+Contributions are welcome — especially new MoE model calibrations, hardware telemetry cards across 16–128 GB Macs (including Patch 14 elastic memory shrinking), and extending Patch 12 (Generic Layer-First Prefill, already covering `qwen4exp`, `qwen3moe`, `openai-moe`, `qwen35moe`, and `deepseek2`) to additional `llama.cpp` MoE architectures (`glm4moe`, `mixtral`). Patch 11 cross-layer look-ahead prefetch already applies generically across 40+ MoE architectures.
 
 ## Local Development Workflow
 
@@ -16,6 +16,8 @@ Contributions are welcome — especially new MoE model calibrations, hardware te
    ```
 
 3. **Verify before opening a PR**:
+   - Run `python3 -B -m unittest discover -s tests -v` for planning, downloads, scheduling, daemon lifecycle and CLI coverage.
+   - After building on macOS, run `bash tests/check_prompt_cache.sh`. Test an extracted release with `python3 -B tests/smoke_release.py /path/to/extracted/macflash`. This uses a temporary home and loopback ports without loading weights.
    - Confirm zero hardcoded user paths (`grep -rn "/Users/" . --exclude-dir=third_party --exclude-dir=build --exclude-dir=var`).
    - Run `./macflash doctor` and `./macflash plan /path/to/model.gguf` across `--ram-gib 16`, `24`, `36`, `64`.
    - Run `make clean && make` (0 warnings under `-Wall -Wextra`).
