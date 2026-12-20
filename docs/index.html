@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>MacFlash — Memory-First MoE Inference Engine for Apple Silicon</title>
+<title>MacFlash — Memory-First MoE Inference for Apple Silicon</title>
 <meta name="description" content="Run 32 GB-class MoE models locally on a 24 GB Apple Silicon Mac. Zero-dependency multi-model server extending llama.cpp with Metal+SSD streaming, 256K context, OpenAI & Anthropic APIs, and 98.8 ms live elastic memory shrinking."/>
 <meta property="og:title" content="MacFlash — Apple Silicon MoE Inference Engine"/>
 <meta property="og:description" content="Run 32 GB-class MoE models on a 24 GB Mac. 256K context, OpenAI + Anthropic /v1/messages, SSD prompt cache, and 98.8 ms live elastic memory shrinking."/>
@@ -11,247 +11,454 @@
 <meta property="og:url" content="https://miracleofwinds.github.io/macflash/"/>
 <style>
   :root {
-    --bg: #080a0f;
-    --surface: #0f131c;
-    --surface-2: #141925;
-    --border: #1e2536;
-    --border-hover: #2f3b54;
-    --text: #eef2fa;
-    --muted: #8c97ae;
-    --dim: #5d677c;
-    --accent: #58a6ff;
-    --accent-soft: rgba(88, 166, 255, 0.12);
-    --green: #38d39f;
-    --green-soft: rgba(56, 211, 159, 0.12);
-    --amber: #f2b94b;
-    --violet: #a78bfa;
+    --bg: #fbfbfd;
+    --surface: #ffffff;
+    --surface-soft: #f5f6fa;
+    --surface-pill: #eff1f6;
+    --border: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.14);
+    --ink: #1d1d1f;
+    --muted: #6e6e73;
+    --dim: #98989f;
+    --blue: #0071e3;
+    --blue-soft: rgba(0, 113, 227, 0.09);
+    --green: #059669;
+    --green-soft: rgba(5, 150, 105, 0.10);
+    --slate: #94a3b8;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px rgba(15, 23, 42, 0.035);
+    --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.045), 0 18px 42px rgba(15, 23, 42, 0.06);
+    --shadow-lg: 0 10px 26px rgba(15, 23, 42, 0.065), 0 28px 60px rgba(15, 23, 42, 0.075);
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --spring: cubic-bezier(0.16, 1, 0.3, 1);
     --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", system-ui, sans-serif;
   }
 
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
   body {
     margin: 0;
-    background:
-      radial-gradient(900px 420px at 50% -120px, rgba(88, 166, 255, 0.11), transparent 70%),
-      var(--bg);
-    color: var(--text);
+    background: var(--bg);
+    color: var(--ink);
     font-family: var(--sans);
-    line-height: 1.55;
+    line-height: 1.58;
     -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
   }
 
   a { color: inherit; text-decoration: none; }
 
+  /* Subtle luminous ambient glow behind hero */
+  .ambient {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: -1;
+    overflow: hidden;
+  }
+  .orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(90px);
+    opacity: 0.55;
+    will-change: transform;
+  }
+  .orb-1 {
+    width: 560px;
+    height: 360px;
+    top: -150px;
+    left: 16%;
+    background: radial-gradient(circle, rgba(0, 113, 227, 0.14), rgba(0, 113, 227, 0) 70%);
+    animation: driftA 16s ease-in-out infinite alternate;
+  }
+  .orb-2 {
+    width: 500px;
+    height: 340px;
+    top: -110px;
+    right: 12%;
+    background: radial-gradient(circle, rgba(16, 185, 129, 0.12), rgba(16, 185, 129, 0) 70%);
+    animation: driftB 19s ease-in-out infinite alternate;
+  }
+  @keyframes driftA {
+    0% { transform: translate3d(0, 0, 0) scale(1); }
+    100% { transform: translate3d(42px, 26px, 0) scale(1.08); }
+  }
+  @keyframes driftB {
+    0% { transform: translate3d(0, 0, 0) scale(1); }
+    100% { transform: translate3d(-38px, 32px, 0) scale(1.06); }
+  }
+
   .container {
     max-width: 980px;
     margin: 0 auto;
-    padding: 0 22px;
+    padding: 0 24px;
   }
 
-  /* Nav */
-  nav {
+  /* Floating Frosted Pill Navbar */
+  .nav-wrap {
     position: sticky;
-    top: 0;
-    z-index: 20;
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    background: rgba(8, 10, 15, 0.78);
-    border-bottom: 1px solid rgba(30, 37, 54, 0.75);
+    top: 14px;
+    z-index: 30;
+    padding: 0 16px;
   }
-  .nav-inner {
-    height: 58px;
+  nav {
+    max-width: 948px;
+    margin: 0 auto;
+    height: 54px;
+    padding: 0 10px 0 18px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.78);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 14px;
+    transition: box-shadow .25s var(--ease), border-color .25s var(--ease);
+  }
+  nav.scrolled {
+    box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08);
+    border-color: rgba(15, 23, 42, 0.11);
   }
   .brand {
     display: inline-flex;
     align-items: center;
     gap: 9px;
-    font-weight: 650;
+    font-weight: 680;
     font-size: 15px;
     letter-spacing: -0.02em;
   }
-  .brand-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    background: var(--accent);
-    box-shadow: 0 0 12px rgba(88, 166, 255, 0.8);
+  .brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    background: linear-gradient(145deg, #1d1d1f, #3a3a40);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    box-shadow: 0 3px 10px rgba(29, 29, 31, 0.22);
   }
   .nav-links {
     display: flex;
     align-items: center;
-    gap: 18px;
+    gap: 6px;
     font-size: 13.5px;
     color: var(--muted);
   }
-  .nav-links a:hover { color: var(--text); }
-  .lang-btn {
-    background: var(--surface);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 5px 10px;
-    font-size: 12px;
-    font-family: var(--mono);
-    cursor: pointer;
-    transition: border-color .15s;
+  .nav-links a {
+    padding: 6px 12px;
+    border-radius: 999px;
+    transition: color .18s var(--ease), background .18s var(--ease);
   }
-  .lang-btn:hover { border-color: var(--border-hover); }
+  .nav-links a:hover {
+    color: var(--ink);
+    background: var(--surface-pill);
+  }
+  .lang-btn {
+    background: var(--surface-soft);
+    color: var(--ink);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 6px 13px;
+    font-size: 12.5px;
+    font-weight: 550;
+    font-family: var(--sans);
+    cursor: pointer;
+    transition: background .18s var(--ease), transform .18s var(--ease), border-color .18s var(--ease);
+  }
+  .lang-btn:hover {
+    background: #ffffff;
+    border-color: var(--border-strong);
+    transform: translateY(-1px);
+  }
+  .lang-btn:active { transform: scale(0.96); }
 
   /* Hero */
   .hero {
-    padding: 76px 0 46px;
+    padding: 76px 0 36px;
+    text-align: center;
   }
   .eyebrow {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 11px;
+    padding: 5px 14px 5px 8px;
     border-radius: 999px;
-    border: 1px solid var(--border);
     background: var(--surface);
-    font-family: var(--mono);
-    font-size: 12px;
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
+    font-size: 12.5px;
     color: var(--muted);
-    margin-bottom: 20px;
+    margin-bottom: 24px;
   }
-  .eyebrow strong { color: var(--green); font-weight: 600; }
+  .eyebrow-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--green-soft);
+    color: var(--green);
+    font-family: var(--mono);
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  .pulse-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    animation: softPulse 2.4s ease-in-out infinite;
+  }
+  @keyframes softPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.8); }
+  }
+
   h1 {
-    margin: 0 0 16px;
-    font-size: clamp(32px, 5.2vw, 50px);
+    margin: 0 auto 18px;
+    font-size: clamp(34px, 5.4vw, 56px);
     line-height: 1.08;
-    letter-spacing: -0.035em;
-    font-weight: 700;
+    letter-spacing: -0.04em;
+    font-weight: 720;
     max-width: 780px;
+    color: var(--ink);
   }
   .lead {
-    margin: 0 0 28px;
-    font-size: 16.5px;
+    margin: 0 auto 30px;
+    font-size: 17px;
+    line-height: 1.62;
     color: var(--muted);
-    max-width: 680px;
+    max-width: 660px;
   }
-  .lead strong { color: var(--text); font-weight: 550; }
+  .lead strong { color: var(--ink); font-weight: 580; }
+
   .cta-row {
     display: flex;
+    justify-content: center;
     flex-wrap: wrap;
     gap: 10px;
-    margin-bottom: 34px;
+    margin-bottom: 40px;
   }
   .btn {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 16px;
-    border-radius: 10px;
+    padding: 11px 20px;
+    border-radius: 999px;
     font-size: 14px;
-    font-weight: 550;
+    font-weight: 560;
     border: 1px solid var(--border);
     background: var(--surface);
-    color: var(--text);
-    transition: border-color .15s, background .15s, transform .12s;
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+    transition: transform .22s var(--spring), box-shadow .22s var(--ease), border-color .2s var(--ease), background .2s var(--ease);
   }
-  .btn:hover { border-color: var(--border-hover); background: var(--surface-2); }
+  .btn:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+    border-color: var(--border-strong);
+  }
+  .btn:active { transform: translateY(0) scale(0.98); }
   .btn.primary {
-    background: var(--text);
-    color: #080a0f;
-    border-color: var(--text);
+    background: var(--ink);
+    color: #ffffff;
+    border-color: var(--ink);
+    box-shadow: 0 6px 20px rgba(29, 29, 31, 0.18);
   }
-  .btn.primary:hover { background: #dbe4f5; border-color: #dbe4f5; }
+  .btn.primary:hover {
+    background: #303036;
+    border-color: #303036;
+    box-shadow: 0 10px 28px rgba(29, 29, 31, 0.24);
+  }
 
-  /* Quickstart terminal card */
+  /* Entrance animations */
+  .hero-anim {
+    opacity: 0;
+    transform: translateY(18px);
+    animation: fadeUp 0.72s var(--spring) forwards;
+    animation-delay: var(--d, 0ms);
+  }
+  @keyframes fadeUp {
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .reveal {
+    opacity: 0;
+    transform: translateY(22px);
+    transition: opacity 0.68s var(--ease), transform 0.68s var(--spring);
+  }
+  .reveal.in {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  /* Quick Start Card (Light Minimalist Terminal) */
   .code-card {
+    text-align: left;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 14px;
+    border-radius: 24px;
+    box-shadow: var(--shadow-md);
     overflow: hidden;
+    max-width: 820px;
+    margin: 0 auto;
+    transition: box-shadow .3s var(--ease);
   }
+  .code-card:hover { box-shadow: var(--shadow-lg); }
   .code-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 10px 14px;
+    gap: 12px;
+    padding: 12px 16px;
     border-bottom: 1px solid var(--border);
-    background: rgba(20, 25, 37, 0.7);
+    background: var(--surface-soft);
     flex-wrap: wrap;
   }
-  .tabs {
+  .code-left {
     display: flex;
-    gap: 4px;
+    align-items: center;
+    gap: 14px;
     flex-wrap: wrap;
   }
-  .tab {
+  .dots {
+    display: inline-flex;
+    gap: 6px;
+    padding-left: 2px;
+  }
+  .dots span {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #dcdde3;
+    transition: background .2s;
+  }
+  .code-card:hover .dots span:nth-child(1) { background: #ff5f57; }
+  .code-card:hover .dots span:nth-child(2) { background: #febc2e; }
+  .code-card:hover .dots span:nth-child(3) { background: #28c840; }
+
+  /* Sliding Pill Segmented Control */
+  .pill-track {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    background: rgba(15, 23, 42, 0.05);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .pill-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    height: calc(100% - 6px);
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.10), 0 1px 2px rgba(15, 23, 42, 0.06);
+    transition: transform 0.36s var(--spring), width 0.36s var(--spring);
+    pointer-events: none;
+  }
+  .pill-track button {
+    position: relative;
+    z-index: 1;
     background: transparent;
-    border: 1px solid transparent;
+    border: none;
     color: var(--muted);
-    padding: 5px 10px;
-    border-radius: 7px;
+    padding: 6px 13px;
+    border-radius: 999px;
     font-size: 12.5px;
-    cursor: pointer;
+    font-weight: 540;
     font-family: var(--sans);
-  }
-  .tab:hover { color: var(--text); }
-  .tab.active {
-    background: var(--surface-2);
-    border-color: var(--border-hover);
-    color: var(--text);
-  }
-  .copy-btn {
-    background: transparent;
-    border: 1px solid var(--border);
-    color: var(--muted);
-    border-radius: 7px;
-    padding: 5px 10px;
-    font-size: 12px;
-    font-family: var(--mono);
     cursor: pointer;
+    white-space: nowrap;
+    transition: color .2s var(--ease);
   }
-  .copy-btn:hover { color: var(--text); border-color: var(--border-hover); }
+  .pill-track button.active { color: var(--ink); }
+  .pill-track button:hover:not(.active) { color: #3d3d42; }
+
+  .copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    color: var(--ink);
+    border-radius: 999px;
+    padding: 6px 13px;
+    font-size: 12px;
+    font-weight: 550;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    transition: transform .18s var(--spring), border-color .18s, color .18s, background .18s;
+  }
+  .copy-btn:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+  .copy-btn:active { transform: scale(0.95); }
+  .copy-btn.done {
+    color: var(--green);
+    border-color: rgba(5, 150, 105, 0.35);
+    background: var(--green-soft);
+  }
+
   pre.code-body {
     margin: 0;
-    padding: 16px 18px;
+    padding: 20px 22px;
     overflow-x: auto;
     font-family: var(--mono);
     font-size: 13px;
-    line-height: 1.65;
-    color: #d6e2f8;
+    line-height: 1.72;
+    color: #24292f;
+    background: #ffffff;
+    transition: opacity .18s var(--ease), transform .22s var(--ease);
   }
+  pre.code-body.fade {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  .tok-cm { color: #8c959f; }
+  .tok-kw { color: var(--blue); font-weight: 500; }
 
   /* KPI Strip */
   .kpis {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 12px;
-    margin: 26px 0 0;
+    gap: 14px;
+    margin: 34px 0 0;
   }
   .kpi {
+    text-align: left;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 15px 16px;
+    border-radius: 20px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow-sm);
+    transition: transform .28s var(--spring), box-shadow .28s var(--ease), border-color .22s;
+  }
+  .kpi:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-md);
+    border-color: var(--border-strong);
   }
   .kpi-num {
-    font-size: 23px;
+    font-size: 26px;
     font-weight: 700;
-    letter-spacing: -0.03em;
+    letter-spacing: -0.035em;
     font-variant-numeric: tabular-nums;
+    line-height: 1.15;
   }
+  .kpi-num.blue { color: var(--blue); }
   .kpi-num.green { color: var(--green); }
-  .kpi-num.accent { color: var(--accent); }
   .kpi-label {
     font-size: 12.5px;
     color: var(--muted);
-    margin-top: 3px;
+    margin-top: 5px;
   }
 
   /* Sections */
   section {
-    padding: 52px 0 0;
+    padding: 68px 0 0;
   }
   .sec-head {
     display: flex;
@@ -259,17 +466,17 @@
     align-items: flex-end;
     gap: 16px;
     flex-wrap: wrap;
-    margin-bottom: 18px;
+    margin-bottom: 20px;
   }
   h2 {
     margin: 0;
-    font-size: 22px;
-    letter-spacing: -0.025em;
-    font-weight: 650;
+    font-size: 26px;
+    letter-spacing: -0.03em;
+    font-weight: 700;
   }
   .sec-sub {
-    margin: 4px 0 0;
-    font-size: 14px;
+    margin: 5px 0 0;
+    font-size: 14.5px;
     color: var(--muted);
   }
 
@@ -277,132 +484,160 @@
   .panel {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 20px;
+    border-radius: 26px;
+    padding: 26px;
+    box-shadow: var(--shadow-md);
   }
   .planner-controls {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 14px;
     flex-wrap: wrap;
-    margin-bottom: 18px;
+    margin-bottom: 24px;
   }
-  .seg {
-    display: inline-flex;
-    background: #0a0d14;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 3px;
-    gap: 3px;
-  }
-  .seg button {
-    background: transparent;
-    border: none;
-    color: var(--muted);
-    padding: 7px 13px;
-    border-radius: 7px;
-    font-size: 13px;
+  .ram-track button {
     font-family: var(--mono);
-    cursor: pointer;
-    transition: background .15s, color .15s;
+    font-size: 13px;
+    padding: 7px 15px;
   }
-  .seg button.active {
-    background: var(--surface-2);
-    color: var(--text);
-    box-shadow: inset 0 0 0 1px var(--border-hover);
-  }
+
   .shrink-toggle {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 7px 12px;
-    border-radius: 9px;
-    border: 1px solid rgba(56, 211, 159, 0.35);
+    padding: 8px 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(5, 150, 105, 0.28);
     background: var(--green-soft);
     color: var(--green);
-    font-size: 12.5px;
-    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 580;
     cursor: pointer;
-    transition: background .15s, border-color .15s;
+    transition: transform .2s var(--spring), background .2s, border-color .2s, box-shadow .2s;
   }
+  .shrink-toggle:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(5, 150, 105, 0.14);
+  }
+  .shrink-toggle:active:not(:disabled) { transform: scale(0.97); }
   .shrink-toggle[aria-pressed="true"] {
-    background: rgba(56, 211, 159, 0.24);
+    background: var(--green);
     border-color: var(--green);
+    color: #ffffff;
+    box-shadow: 0 8px 22px rgba(5, 150, 105, 0.28);
   }
   .shrink-toggle:disabled {
-    opacity: 0.4;
+    opacity: 0.42;
     cursor: not-allowed;
     border-color: var(--border);
-    background: transparent;
+    background: var(--surface-soft);
     color: var(--dim);
   }
+  .shrink-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
 
+  /* Animated Unified Memory Bar */
   .bar-track {
-    height: 16px;
+    position: relative;
+    height: 20px;
     border-radius: 999px;
-    background: #0a0d14;
-    border: 1px solid var(--border);
-    overflow: hidden;
+    background: var(--surface-pill);
+    padding: 3px;
     display: flex;
-    margin-bottom: 12px;
+    gap: 3px;
+    overflow: hidden;
+    margin-bottom: 14px;
   }
   .bar-seg {
     height: 100%;
-    transition: width 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+    border-radius: 999px;
+    transition: width 0.62s var(--spring), opacity 0.35s var(--ease);
+    min-width: 0;
   }
-  .bar-os { background: #3b4660; }
-  .bar-fixed { background: var(--accent); }
-  .bar-moe { background: var(--green); }
-  .bar-free { background: transparent; }
+  .bar-os { background: #cbd5e1; }
+  .bar-fixed { background: var(--blue); }
+  .bar-moe { background: #10b981; }
+  .bar-reclaimed {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(5, 150, 105, 0.14),
+      rgba(5, 150, 105, 0.14) 6px,
+      rgba(5, 150, 105, 0.04) 6px,
+      rgba(5, 150, 105, 0.04) 12px
+    );
+    border: 1px dashed rgba(5, 150, 105, 0.45);
+  }
+  .bar-track.flash::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.72), transparent);
+    animation: sweep 0.65s var(--ease) forwards;
+    pointer-events: none;
+  }
+  @keyframes sweep {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(100%); }
+  }
 
   .legend {
     display: flex;
     flex-wrap: wrap;
     gap: 16px;
-    font-size: 12px;
+    font-size: 12.5px;
     color: var(--muted);
-    margin-bottom: 18px;
+    margin-bottom: 22px;
     font-family: var(--mono);
   }
-  .legend span { display: inline-flex; align-items: center; gap: 6px; }
-  .swatch { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .swatch { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
 
   .plan-grid {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 10px;
+    gap: 12px;
   }
   .plan-item {
-    background: #0b0e16;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 12px 13px;
+    background: var(--surface-soft);
+    border: 1px solid rgba(15, 23, 42, 0.05);
+    border-radius: 16px;
+    padding: 14px 16px;
+    transition: background .22s var(--ease), border-color .22s var(--ease);
   }
-  .plan-k { font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
-  .plan-v { font-size: 14px; font-weight: 600; font-family: var(--mono); }
+  .plan-item.highlight {
+    background: var(--green-soft);
+    border-color: rgba(5, 150, 105, 0.25);
+  }
+  .plan-k { font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+  .plan-v { font-size: 14px; font-weight: 640; font-family: var(--mono); color: var(--ink); }
+  .plan-item.highlight .plan-v { color: var(--green); }
+
   .plan-note {
-    margin: 14px 0 0;
-    font-size: 12.5px;
+    margin: 16px 2px 0;
+    font-size: 13px;
     color: var(--muted);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
   }
   .badge {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 6px;
-    font-size: 11.5px;
-    font-family: var(--mono);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 560;
+    background: var(--surface);
     border: 1px solid var(--border);
     color: var(--muted);
+    box-shadow: var(--shadow-sm);
   }
   .badge.measured {
     color: var(--green);
-    border-color: rgba(56, 211, 159, 0.35);
+    border-color: rgba(5, 150, 105, 0.26);
     background: var(--green-soft);
   }
 
@@ -410,99 +645,143 @@
   .table-wrap {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 14px;
+    border-radius: 24px;
+    box-shadow: var(--shadow-md);
     overflow-x: auto;
   }
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 13.5px;
+    font-size: 14px;
     min-width: 620px;
   }
   th, td {
-    padding: 13px 16px;
+    padding: 15px 18px;
     text-align: left;
     border-bottom: 1px solid var(--border);
   }
-  tr:last-child td { border-bottom: none; }
+  tbody tr { transition: background .16s var(--ease); }
+  tbody tr:hover { background: var(--surface-soft); }
+  tbody tr:last-child td { border-bottom: none; }
   th {
     font-size: 12px;
-    font-weight: 550;
+    font-weight: 600;
     color: var(--muted);
-    background: rgba(20, 25, 37, 0.55);
+    background: var(--surface-soft);
   }
-  td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
-  td.strong { font-weight: 600; color: var(--text); }
+  td.num, th.num {
+    text-align: right;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+  td.strong { font-weight: 620; color: var(--ink); }
+  tbody tr.row-accent td:last-child { color: var(--green); }
   .caveat {
-    margin: 12px 2px 0;
-    font-size: 12.5px;
+    margin: 14px 4px 0;
+    font-size: 13px;
     color: var(--muted);
   }
 
-  /* Capabilities */
+  /* Capability Cards */
   .cards-4 {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
-    gap: 12px;
+    gap: 16px;
   }
   .cap {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 18px 20px;
+    border-radius: 24px;
+    padding: 24px;
+    box-shadow: var(--shadow-sm);
+    transition: transform .3s var(--spring), box-shadow .3s var(--ease), border-color .22s;
+  }
+  .cap:hover {
+    transform: translateY(-4px);
+    box-shadow: var(--shadow-lg);
+    border-color: var(--border-strong);
   }
   .cap-tag {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
     font-family: var(--mono);
-    font-size: 11.5px;
-    color: var(--accent);
-    margin-bottom: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--blue);
+    background: var(--blue-soft);
+    margin-bottom: 12px;
+  }
+  .cap.emerald .cap-tag {
+    color: var(--green);
+    background: var(--green-soft);
   }
   .cap h3 {
-    margin: 0 0 6px;
-    font-size: 15.5px;
-    font-weight: 620;
-    letter-spacing: -0.015em;
+    margin: 0 0 8px;
+    font-size: 16.5px;
+    font-weight: 660;
+    letter-spacing: -0.02em;
   }
   .cap p {
     margin: 0;
-    font-size: 13.5px;
+    font-size: 14px;
     color: var(--muted);
+    line-height: 1.62;
   }
 
   /* Footer */
   footer {
-    margin-top: 68px;
-    padding: 26px 0 44px;
+    margin-top: 76px;
+    padding: 28px 0 48px;
     border-top: 1px solid var(--border);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
     flex-wrap: wrap;
-    font-size: 13px;
+    font-size: 13.5px;
     color: var(--muted);
   }
   .foot-links {
     display: flex;
-    gap: 16px;
+    gap: 18px;
     flex-wrap: wrap;
   }
-  .foot-links a:hover { color: var(--text); }
+  .foot-links a {
+    transition: color .18s;
+  }
+  .foot-links a:hover { color: var(--ink); }
 
   @media (max-width: 760px) {
-    .hero { padding-top: 48px; }
+    .hero { padding-top: 52px; }
     .kpis, .plan-grid { grid-template-columns: repeat(2, 1fr); }
     .cards-4 { grid-template-columns: 1fr; }
     .nav-links a.hide-sm { display: none; }
+    .panel { padding: 20px; border-radius: 22px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+    .hero-anim, .reveal { opacity: 1 !important; transform: none !important; }
   }
 </style>
 </head>
 <body>
 
-<nav>
-  <div class="container nav-inner">
+<div class="ambient" aria-hidden="true">
+  <div class="orb orb-1"></div>
+  <div class="orb orb-2"></div>
+</div>
+
+<div class="nav-wrap">
+  <nav id="top-nav">
     <a class="brand" href="#">
-      <span class="brand-dot" aria-hidden="true"></span>
+      <span class="brand-mark" aria-hidden="true">⚡</span>
       <span>MacFlash</span>
     </a>
     <div class="nav-links">
@@ -512,61 +791,68 @@
       <a href="https://github.com/Miracleofwinds/macflash" target="_blank" rel="noopener">GitHub</a>
       <button class="lang-btn" id="lang-toggle" type="button">中文</button>
     </div>
-  </div>
-</nav>
+  </nav>
+</div>
 
 <main class="container">
   <header class="hero">
-    <div class="eyebrow">
-      <strong>v0.2.0</strong>
+    <div class="eyebrow hero-anim" style="--d:0ms">
+      <span class="eyebrow-pill"><span class="pulse-dot"></span>v0.2.0</span>
       <span>Apple Silicon · macOS 14+ (M1–M4) · MIT</span>
     </div>
-    <h1 data-i18n="heroTitle">Run 32 GB MoE models on a 24 GB Mac.</h1>
-    <p class="lead" data-i18n="heroLead">
+
+    <h1 class="hero-anim" style="--d:80ms" data-i18n="heroTitle">Run 32 GB MoE models on a 24 GB Mac.</h1>
+
+    <p class="lead hero-anim" style="--d:150ms" data-i18n="heroLead">
       Memory-first inference engine and zero-dependency multi-model server extending <strong>llama.cpp</strong>.
       Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong>,
       and elastically shrink cache memory in <strong>98.8 ms without restarting</strong>.
     </p>
-    <div class="cta-row">
+
+    <div class="cta-row hero-anim" style="--d:220ms">
       <a class="btn primary" href="https://github.com/Miracleofwinds/macflash/releases/tag/v0.2.0" target="_blank" rel="noopener" data-i18n="ctaDownload">Download v0.2.0 (arm64)</a>
       <a class="btn" href="https://github.com/Miracleofwinds/macflash" target="_blank" rel="noopener" data-i18n="ctaRepo">View on GitHub</a>
       <a class="btn" href="https://github.com/Miracleofwinds/macflash/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener" data-i18n="ctaBench">Full Benchmarks</a>
     </div>
 
-    <div class="code-card">
+    <div class="code-card hero-anim" style="--d:300ms">
       <div class="code-head">
-        <div class="tabs" role="tablist">
-          <button class="tab active" data-cmd="release" type="button" data-i18n="tabRelease">Prebuilt Release</button>
-          <button class="tab" data-cmd="claude" type="button">Claude Code</button>
-          <button class="tab" data-cmd="openai" type="button">OpenAI / Cursor</button>
-          <button class="tab" data-cmd="source" type="button" data-i18n="tabSource">From Source</button>
+        <div class="code-left">
+          <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="pill-track" id="cmd-tabs" role="tablist">
+            <span class="pill-thumb" id="cmd-thumb"></span>
+            <button class="active" data-cmd="release" type="button" data-i18n="tabRelease">Prebuilt Release</button>
+            <button data-cmd="claude" type="button">Claude Code</button>
+            <button data-cmd="openai" type="button">OpenAI / Cursor</button>
+            <button data-cmd="source" type="button" data-i18n="tabSource">From Source</button>
+          </div>
         </div>
         <button class="copy-btn" id="copy-cmd" type="button" data-i18n="copy">Copy</button>
       </div>
       <pre class="code-body" id="cmd-pre"></pre>
     </div>
 
-    <div class="kpis">
+    <div class="kpis hero-anim" style="--d:390ms">
       <div class="kpi">
-        <div class="kpi-num accent">358 tok/s</div>
+        <div class="kpi-num blue" data-count="358" data-suffix=" tok/s">358 tok/s</div>
         <div class="kpi-label" data-i18n="kpi1">26.2K prompt prefill (M4 Pro)</div>
       </div>
       <div class="kpi">
-        <div class="kpi-num">34.9 tok/s</div>
+        <div class="kpi-num" data-count="34.9" data-decimals="1" data-suffix=" tok/s">34.9 tok/s</div>
         <div class="kpi-label" data-i18n="kpi2">Warm decode w/ MTP-3</div>
       </div>
       <div class="kpi">
-        <div class="kpi-num">9.30 GiB</div>
+        <div class="kpi-num" data-count="9.30" data-decimals="2" data-suffix=" GiB">9.30 GiB</div>
         <div class="kpi-label" data-i18n="kpi3">Peak footprint (29.8 GiB model)</div>
       </div>
       <div class="kpi">
-        <div class="kpi-num green">-3.93 GiB</div>
+        <div class="kpi-num green" data-count="-3.93" data-decimals="2" data-suffix=" GiB">-3.93 GiB</div>
         <div class="kpi-label" data-i18n="kpi4">Live shrink in 98.8 ms (Patch 14)</div>
       </div>
     </div>
   </header>
 
-  <section id="planner">
+  <section id="planner" class="reveal">
     <div class="sec-head">
       <div>
         <h2 data-i18n="plannerTitle">Unified Memory Auto-Planner</h2>
@@ -577,22 +863,24 @@
 
     <div class="panel">
       <div class="planner-controls">
-        <div class="seg" role="group" aria-label="Mac unified memory">
+        <div class="pill-track ram-track" id="ram-tabs" role="group" aria-label="Mac unified memory">
+          <span class="pill-thumb" id="ram-thumb"></span>
           <button type="button" data-ram="16">16 GB</button>
           <button type="button" data-ram="24" class="active">24 GB</button>
           <button type="button" data-ram="36">36 GB</button>
           <button type="button" data-ram="64">64 GB</button>
         </div>
-        <button type="button" class="shrink-toggle" id="shrink-btn" aria-pressed="false" data-i18n="shrinkBtn">
-          Simulate Patch 14 Live Shrink
+        <button type="button" class="shrink-toggle" id="shrink-btn" aria-pressed="false">
+          <span class="shrink-dot" aria-hidden="true"></span>
+          <span id="shrink-label" data-i18n="shrinkBtn">Simulate Patch 14 Live Shrink</span>
         </button>
       </div>
 
-      <div class="bar-track" aria-hidden="true">
+      <div class="bar-track" id="bar-track" aria-hidden="true">
         <div class="bar-seg bar-os" id="b-os"></div>
         <div class="bar-seg bar-fixed" id="b-fixed"></div>
         <div class="bar-seg bar-moe" id="b-moe"></div>
-        <div class="bar-seg bar-free" id="b-free"></div>
+        <div class="bar-seg bar-reclaimed" id="b-reclaimed"></div>
       </div>
 
       <div class="legend" id="bar-legend"></div>
@@ -602,7 +890,7 @@
           <div class="plan-k" data-i18n="plCtx">Context Window</div>
           <div class="plan-v" id="pv-ctx">256K</div>
         </div>
-        <div class="plan-item">
+        <div class="plan-item" id="pi-place">
           <div class="plan-k" data-i18n="plPlacement">Expert Placement</div>
           <div class="plan-v" id="pv-place">8L pin + 5,888 MiB</div>
         </div>
@@ -610,19 +898,17 @@
           <div class="plan-k">MTP-3</div>
           <div class="plan-v" id="pv-mtp">ON</div>
         </div>
-        <div class="plan-item">
+        <div class="plan-item" id="pi-fp">
           <div class="plan-k" data-i18n="plFootprint">OS Reserve / Footprint</div>
           <div class="plan-v" id="pv-fp">4.0 GiB / 9.3 GiB</div>
         </div>
       </div>
 
-      <div class="plan-note">
-        <span id="plan-note-text"></span>
-      </div>
+      <p class="plan-note" id="plan-note-text"></p>
     </div>
   </section>
 
-  <section id="benchmarks">
+  <section id="benchmarks" class="reveal">
     <div class="sec-head">
       <div>
         <h2 data-i18n="benchTitle">Measured Performance</h2>
@@ -651,7 +937,7 @@
     </p>
   </section>
 
-  <section id="architecture">
+  <section id="architecture" class="reveal">
     <div class="sec-head">
       <div>
         <h2 data-i18n="archTitle">Engine Architecture (Patch 1–14)</h2>
@@ -665,7 +951,7 @@
         <h3 data-i18n="c1Title">F_NOCACHE NVMe + Layer-First Prefill</h3>
         <p data-i18n="c1Desc">Streams cold MoE experts without polluting macOS page cache, adds 40+ arch cross-layer look-ahead prefetch and Metal 0-miss inline dispatch chaining, and generalizes Layer-First prefill to qwen4exp, qwen3moe, openai-moe, qwen35moe, and deepseek2.</p>
       </div>
-      <div class="cap">
+      <div class="cap emerald">
         <div class="cap-tag">PATCH 14 · ELASTIC MEMORY</div>
         <h3 data-i18n="c2Title">98.8 ms Live Cache Shrinking</h3>
         <p data-i18n="c2Desc">Compacts highest-CRF hot experts into head slots, spills RAM prefix states to SSD, and releases tail pages via madvise(MADV_FREE_REUSABLE). Driven by an AIMD hysteresis controller with strict OS reserve floors.</p>
@@ -675,7 +961,7 @@
         <h3 data-i18n="c3Title">Persistent SSD Prompt Cache</h3>
         <p data-i18n="c3Desc">Spills cold or oversized prompt states (including hybrid recurrent checkpoints) to MFPC0002 .mfcache files with version &amp; MTP isolation. Restores 258 MiB states in 79.6 ms and re-indexes across restarts in 0.63 ms.</p>
       </div>
-      <div class="cap">
+      <div class="cap emerald">
         <div class="cap-tag">ZERO-DEP DAEMON · /UI &amp; API</div>
         <h3 data-i18n="c4Title">Multi-Model OpenAI &amp; Anthropic Server</h3>
         <p data-i18n="c4Desc">Auto-discovers local, LM Studio, and Hugging Face GGUFs. Serves /v1/chat/completions, /v1/messages (Claude Code), embeddings, rerank, embedded /ui console, and online MoE pin learning from /metrics.</p>
@@ -728,7 +1014,7 @@ const PLANS = {
   },
   24: {
     ram: 24, os: 4.0, fixed: 2.6, moe: 5.75,
-    shrunkFixed: 2.31, shrunkMoe: 2.0,
+    shrunkFixed: 2.31, shrunkMoe: 2.0, reclaimed: 3.93,
     ctx: '256K', mtp: 'ON', measured: true,
     place: { en: '8L pin + 5,888 MiB', zh: '8 层常驻 + 5,888 MiB' },
     placeShrunk: { en: '8L pin + 2,047 MiB (hot)', zh: '8 层常驻 + 2,047 MiB (热缩)' },
@@ -788,11 +1074,11 @@ const I18N = {
     heroTitle: 'Run 32 GB MoE models on a 24 GB Mac.',
     heroLead: 'Memory-first inference engine and zero-dependency multi-model server extending <strong>llama.cpp</strong>. Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong>, and elastically shrink cache memory in <strong>98.8 ms without restarting</strong>.',
     ctaDownload: 'Download v0.2.0 (arm64)', ctaRepo: 'View on GitHub', ctaBench: 'Full Benchmarks',
-    tabRelease: 'Prebuilt Release', tabSource: 'From Source', copy: 'Copy', copied: 'Copied',
+    tabRelease: 'Prebuilt Release', tabSource: 'From Source', copy: 'Copy', copied: 'Copied ✓',
     kpi1: '26.2K prompt prefill (M4 Pro)', kpi2: 'Warm decode w/ MTP-3', kpi3: 'Peak footprint (29.8 GiB model)', kpi4: 'Live shrink in 98.8 ms (Patch 14)',
     plannerTitle: 'Unified Memory Auto-Planner',
     plannerSub: 'Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB on disk).',
-    shrinkBtn: 'Simulate Patch 14 Live Shrink', shrinkBtnOn: 'Shrunk (-3.93 GiB) · Click to Grow',
+    shrinkBtn: 'Simulate Patch 14 Live Shrink', shrinkBtnOn: 'Shrunk -3.93 GiB · Click to Grow',
     plCtx: 'Context Window', plPlacement: 'Expert Placement', plFootprint: 'OS Reserve / Footprint',
     benchTitle: 'Measured Performance',
     benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 context window · Q4_0 KV cache.',
@@ -809,18 +1095,18 @@ const I18N = {
     c4Title: 'Multi-Model OpenAI & Anthropic Server',
     c4Desc: 'Auto-discovers local, LM Studio, and Hugging Face GGUFs. Serves /v1/chat/completions, /v1/messages (Claude Code), embeddings, rerank, embedded /ui console, and online MoE pin learning from /metrics.',
     badgeMeasured: 'Benchmarked on 24 GB M4 Pro', badgePlanner: 'Planner Output',
-    legOs: 'OS Reserve', legFixed: 'Non-MoE + KV', legMoe: 'MoE Cache', legFree: 'Headroom'
+    legOs: 'OS Reserve', legFixed: 'Non-MoE + KV', legMoe: 'MoE Cache', legReclaimed: 'Reclaimed', legFree: 'Headroom'
   },
   zh: {
     navPlanner: '内存规划', navBench: '性能实测', navArch: '技术架构',
     heroTitle: '在 24 GB Mac 上本地跑 32 GB 级 MoE。',
     heroLead: '基于 <strong>llama.cpp</strong> 深度定制的 Apple Silicon 内存优先推理引擎与零依赖多模型服务。冷门专家经 <strong>F_NOCACHE NVMe</strong> 直读，原生支持 <strong>OpenAI + Anthropic /v1/messages</strong>，并可在内存吃紧时 <strong>98.8 ms 不重启热缩缓存</strong>。',
     ctaDownload: '下载 v0.2.0 预编译包 (arm64)', ctaRepo: '查看 GitHub', ctaBench: '完整实测报告',
-    tabRelease: '预编译包', tabSource: '源码编译', copy: '复制', copied: '已复制',
+    tabRelease: '预编译包', tabSource: '源码编译', copy: '复制', copied: '已复制 ✓',
     kpi1: '26.2K 代码预填充（M4 Pro）', kpi2: '开启 MTP-3 常驻生成速度', kpi3: '峰值占用（模型磁盘 29.8 GiB）', kpi4: 'Patch 14 不重启热缩（98.8 ms）',
     plannerTitle: '统一内存自动规划',
     plannerSub: '以 Qwen4-35B-A3B UD-IQ4_XS（磁盘 29.84 GiB）为例的默认 balanced 规划。',
-    shrinkBtn: '模拟 Patch 14 实时热缩', shrinkBtnOn: '已热缩 (-3.93 GiB) · 点击恢复',
+    shrinkBtn: '模拟 Patch 14 实时热缩', shrinkBtnOn: '已释放 3.93 GiB · 点击恢复',
     plCtx: '上下文窗口', plPlacement: '专家分配策略', plFootprint: '系统预留 / 占用',
     benchTitle: '实机性能数据',
     benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 上下文窗口 · Q4_0 KV 缓存。',
@@ -837,7 +1123,7 @@ const I18N = {
     c4Title: '零依赖多模型服务与 /ui 控制台',
     c4Desc: '自动只读发现本地、LM Studio 与 HF 缓存 GGUF；原生提供 OpenAI、Anthropic /v1/messages（直连 Claude Code）、Embeddings、Rerank 与在线 MoE Pin 层自学习。',
     badgeMeasured: '24 GB M4 Pro 实机验证', badgePlanner: '自动规划推算',
-    legOs: '系统预留', legFixed: '非 MoE + KV', legMoe: 'MoE 缓存', legFree: '剩余余量'
+    legOs: '系统预留', legFixed: '非 MoE + KV', legMoe: 'MoE 缓存', legReclaimed: '已即时归还', legFree: '剩余余量'
   }
 };
 
@@ -846,14 +1132,45 @@ let currentCmd = 'release';
 let currentRam = 24;
 let shrunk = false;
 
-function renderCode() {
-  document.getElementById('cmd-pre').textContent = COMMANDS[currentCmd];
+function moveThumb(trackId, thumbId) {
+  const track = document.getElementById(trackId);
+  const thumb = document.getElementById(thumbId);
+  const active = track.querySelector('button.active');
+  if (!active || !thumb) return;
+  thumb.style.width = `${active.offsetWidth}px`;
+  thumb.style.transform = `translateX(${active.offsetLeft - 3}px)`;
+}
+
+function formatCode(raw) {
+  return raw
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .split('\n')
+    .map(line => {
+      const idx = line.indexOf('#');
+      if (idx === 0) return `<span class="tok-cm">${line}</span>`;
+      const main = idx > 0 ? line.slice(0, idx) : line;
+      const cm = idx > 0 ? `<span class="tok-cm">${line.slice(idx)}</span>` : '';
+      return main.replace(/^(\s*(?:tar|cd|git|export|\.\/macflash))/, '<span class="tok-kw">$1</span>') + cm;
+    }).join('\n');
+}
+
+function renderCode(animate = false) {
+  const pre = document.getElementById('cmd-pre');
+  if (!animate) {
+    pre.innerHTML = formatCode(COMMANDS[currentCmd]);
+    return;
+  }
+  pre.classList.add('fade');
+  setTimeout(() => {
+    pre.innerHTML = formatCode(COMMANDS[currentCmd]);
+    pre.classList.remove('fade');
+  }, 130);
 }
 
 function renderBench() {
   const rows = BENCH_ROWS[lang];
   const tb = document.getElementById('bench-body');
-  tb.innerHTML = rows.map(r => `<tr>
+  tb.innerHTML = rows.map((r, i) => `<tr class="${i === rows.length - 1 ? 'row-accent' : ''}">
     <td class="strong">${r[0]}</td>
     <td class="num">${r[1]}</td>
     <td class="num">${r[2]}</td>
@@ -863,15 +1180,16 @@ function renderBench() {
   </tr>`).join('');
 }
 
-function renderPlanner() {
+function renderPlanner(triggerFlash = false) {
   const p = PLANS[currentRam];
   const t = I18N[lang];
   const isShrunk = (currentRam === 24 && shrunk);
 
   const shrinkBtn = document.getElementById('shrink-btn');
+  const shrinkLabel = document.getElementById('shrink-label');
   shrinkBtn.disabled = currentRam !== 24;
   shrinkBtn.setAttribute('aria-pressed', String(isShrunk));
-  shrinkBtn.textContent = isShrunk ? t.shrinkBtnOn : t.shrinkBtn;
+  shrinkLabel.textContent = isShrunk ? t.shrinkBtnOn : t.shrinkBtn;
 
   const badge = document.getElementById('plan-badge');
   badge.textContent = p.measured ? t.badgeMeasured : t.badgePlanner;
@@ -879,24 +1197,40 @@ function renderPlanner() {
 
   const fixed = isShrunk ? p.shrunkFixed : p.fixed;
   const moe = isShrunk ? p.shrunkMoe : p.moe;
-  const free = Math.max(0, p.ram - p.os - fixed - moe);
+  const reclaimed = isShrunk ? p.reclaimed : 0;
+  const free = Math.max(0, p.ram - p.os - fixed - moe - reclaimed);
 
   document.getElementById('b-os').style.width = `${(100 * p.os / p.ram).toFixed(1)}%`;
   document.getElementById('b-fixed').style.width = `${(100 * fixed / p.ram).toFixed(1)}%`;
   document.getElementById('b-moe').style.width = `${(100 * moe / p.ram).toFixed(1)}%`;
-  document.getElementById('b-free').style.width = `${(100 * free / p.ram).toFixed(1)}%`;
+  const recEl = document.getElementById('b-reclaimed');
+  recEl.style.width = reclaimed > 0 ? `${(100 * reclaimed / p.ram).toFixed(1)}%` : '0%';
+  recEl.style.opacity = reclaimed > 0 ? '1' : '0';
 
-  document.getElementById('bar-legend').innerHTML = `
-    <span><i class="swatch" style="background:#3b4660"></i>${t.legOs} ${p.os.toFixed(1)}G</span>
-    <span><i class="swatch" style="background:var(--accent)"></i>${t.legFixed} ${fixed.toFixed(1)}G</span>
-    <span><i class="swatch" style="background:var(--green)"></i>${t.legMoe} ${moe.toFixed(1)}G</span>
-    <span><i class="swatch" style="background:#1c2333"></i>${t.legFree} ${free.toFixed(1)}G</span>
+  if (triggerFlash) {
+    const track = document.getElementById('bar-track');
+    track.classList.remove('flash');
+    void track.offsetWidth;
+    track.classList.add('flash');
+  }
+
+  let legHtml = `
+    <span><i class="swatch" style="background:#cbd5e1"></i>${t.legOs} ${p.os.toFixed(1)}G</span>
+    <span><i class="swatch" style="background:var(--blue)"></i>${t.legFixed} ${fixed.toFixed(1)}G</span>
+    <span><i class="swatch" style="background:#10b981"></i>${t.legMoe} ${moe.toFixed(1)}G</span>
   `;
+  if (reclaimed > 0) {
+    legHtml += `<span style="color:var(--green)"><i class="swatch" style="background:var(--green-soft);border:1px dashed var(--green)"></i>${t.legReclaimed} +${reclaimed.toFixed(2)}G</span>`;
+  }
+  legHtml += `<span><i class="swatch" style="background:#e5e7eb"></i>${t.legFree} ${free.toFixed(1)}G</span>`;
+  document.getElementById('bar-legend').innerHTML = legHtml;
 
   document.getElementById('pv-ctx').textContent = p.ctx;
   document.getElementById('pv-place').textContent = isShrunk ? p.placeShrunk[lang] : p.place[lang];
   document.getElementById('pv-mtp').textContent = p.mtp;
   document.getElementById('pv-fp').textContent = isShrunk ? p.fpShrunk[lang] : p.fp[lang];
+  document.getElementById('pi-place').classList.toggle('highlight', isShrunk);
+  document.getElementById('pi-fp').classList.toggle('highlight', isShrunk);
   document.getElementById('plan-note-text').textContent = isShrunk ? p.noteShrunk[lang] : p.note[lang];
 }
 
@@ -910,20 +1244,65 @@ function applyLang() {
   });
   document.getElementById('lang-toggle').textContent = lang === 'zh' ? 'EN' : '中文';
   renderBench();
-  renderPlanner();
+  renderPlanner(false);
+  requestAnimationFrame(() => {
+    moveThumb('cmd-tabs', 'cmd-thumb');
+    moveThumb('ram-tabs', 'ram-thumb');
+  });
 }
+
+function animateKPIs() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('[data-count]').forEach(el => {
+    const target = parseFloat(el.dataset.count);
+    const decimals = Number(el.dataset.decimals || 0);
+    const suffix = el.dataset.suffix || '';
+    const dur = 880;
+    const t0 = performance.now();
+    function tick(now) {
+      const p = Math.min(1, (now - t0) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const val = target * eased;
+      el.textContent = `${val.toFixed(decimals)}${suffix}`;
+      if (p < 1) requestAnimationFrame(tick);
+      else el.textContent = `${target.toFixed(decimals)}${suffix}`;
+    }
+    requestAnimationFrame(tick);
+  });
+}
+
+/* Scroll reveal & navbar elevation */
+const io = new IntersectionObserver(entries => {
+  entries.forEach(e => {
+    if (e.isIntersecting) {
+      e.target.classList.add('in');
+      io.unobserve(e.target);
+    }
+  });
+}, { threshold: 0.12 });
+document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+
+window.addEventListener('scroll', () => {
+  document.getElementById('top-nav').classList.toggle('scrolled', window.scrollY > 12);
+}, { passive: true });
+
+window.addEventListener('resize', () => {
+  moveThumb('cmd-tabs', 'cmd-thumb');
+  moveThumb('ram-tabs', 'ram-thumb');
+});
 
 document.getElementById('lang-toggle').addEventListener('click', () => {
   lang = lang === 'zh' ? 'en' : 'zh';
   applyLang();
 });
 
-document.querySelectorAll('.tab').forEach(btn => {
+document.querySelectorAll('#cmd-tabs button').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('#cmd-tabs button').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     currentCmd = btn.dataset.cmd;
-    renderCode();
+    moveThumb('cmd-tabs', 'cmd-thumb');
+    renderCode(true);
   });
 });
 
@@ -932,28 +1311,34 @@ document.getElementById('copy-cmd').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(COMMANDS[currentCmd]);
     btn.textContent = I18N[lang].copied;
-    setTimeout(() => { btn.textContent = I18N[lang].copy; }, 1400);
+    btn.classList.add('done');
+    setTimeout(() => {
+      btn.textContent = I18N[lang].copy;
+      btn.classList.remove('done');
+    }, 1500);
   } catch (_) {}
 });
 
-document.querySelectorAll('.seg button').forEach(btn => {
+document.querySelectorAll('#ram-tabs button').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.seg button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('#ram-tabs button').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     currentRam = Number(btn.dataset.ram);
     if (currentRam !== 24) shrunk = false;
-    renderPlanner();
+    moveThumb('ram-tabs', 'ram-thumb');
+    renderPlanner(false);
   });
 });
 
 document.getElementById('shrink-btn').addEventListener('click', () => {
   if (currentRam !== 24) return;
   shrunk = !shrunk;
-  renderPlanner();
+  renderPlanner(true);
 });
 
-renderCode();
+renderCode(false);
 applyLang();
+setTimeout(animateKPIs, 360);
 </script>
 </body>
 </html>
