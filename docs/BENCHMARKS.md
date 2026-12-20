@@ -136,7 +136,7 @@ The [historical server test](../scripts/repro/test_patch8_server.py) checked bot
 
 ---
 
-## 7. Patch 11–13 & Zero-Config Multi-Model Daemon Verification
+## 7. Patch 11–14 Single-Model Server & Live Elastic Memory Verification
 
 All runs below used the same 24 GB Apple M4 Pro with `Qwen4-35B-A3B-UD-IQ4_XS` (`29.84 GiB` across 2 shards, `262,144`-token context window, `K=8` pinned layers + `5,888 MiB` MoE cache). The clean-memory benchmarks below were collected with **83% system-wide free memory** (`vm.swapusage used = 1,462.25 MiB` pre-existing before launch).
 
@@ -146,21 +146,19 @@ All runs below used the same 24 GB Apple M4 Pro with `Qwen4-35B-A3B-UD-IQ4_XS` (
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
 | **Short Decode (`n=512`)** | Raw (`--mtp off`, `-b 2048 -ub 256`) | 20 | 2.98 s load | **7.93 GiB** | 13.53 GiB | 20.60 GiB direct (`24.56 GiB` proc) | **+0.0 MiB** | 20.93 tok/s | **26.30 tok/s** (`428` runs) | `93.40%` MoE hit |
 | **26.2K Codebase Audit (`n=128`)** | Layer-First (`--mtp off`, `-b 32768 -ub 1024`) | 26,252 | **1.22 s** load | **9.30 GiB** | 14.26 GiB | **20.45 GiB** direct (`21.43 GiB` proc) | **+0.0 MiB** | **350.53 tok/s** (`74.9 s`) | **24.02 tok/s** (`127` runs) | **2/2 needles PASS** |
-| **Daemon Cold Request (`macflash up`)** | OpenAI SSE (`MTP-3 on`, `256` tok) | 43 | 3.76 s TTFT | **9.19 GiB** | — | — | +275.4 MiB *(sys)* | 21.67 tok/s | **32.57 tok/s** (`69.6%` acc) | `259` SSE events |
-| **Daemon Warm Anthropic (`macflash up`)** | Anthropic `/v1/messages` SSE (`MTP-3 on`, `128` tok) | 33 | 1.02 s TTFT | **9.19 GiB** | — | — | +275.4 MiB *(sys)* | 32.69 tok/s | **28.57 tok/s** (`44.4%` acc) | `135` SSE events |
-| **Daemon Warm OpenAI (`macflash up`)** | OpenAI SSE (`MTP-3 on`, `256` tok) | 40 | 1.07 s TTFT | **9.19 GiB** | — | — | +275.4 MiB *(sys)* | 37.64 tok/s | **34.88 tok/s** (`75.2%` acc) | `259` SSE events |
+| **Cold Server Request** | OpenAI SSE (`MTP-3 on`, `256` tok) | 43 | 3.76 s TTFT | **9.19 GiB** | — | — | +275.4 MiB *(sys)* | 21.67 tok/s | **32.57 tok/s** (`69.6%` acc) | `259` SSE events |
+| **Warm Server Anthropic** | Anthropic `/v1/messages` SSE (`MTP-3 on`, `128` tok) | 33 | 1.02 s TTFT | **9.19 GiB** | — | — | +275.4 MiB *(sys)* | 32.69 tok/s | **28.57 tok/s** (`44.4%` acc) | `135` SSE events |
+| **Warm Server OpenAI** | OpenAI SSE (`MTP-3 on`, `256` tok) | 40 | 1.07 s TTFT | **9.19 GiB** | — | — | +275.4 MiB *(sys)* | 37.64 tok/s | **34.88 tok/s** (`75.2%` acc) | `259` SSE events |
 
 - **26K Layer-First structural parity (Patch 12 vs. Patch 10):** Exact match on `graphs reused=814`, `graph reallocs=252/7`, `MTL0=14,534 MiB`, `ubatch<=8 hits=29,540 / misses=3,382 (89.73%)`, `large batches=1,230`, `direct I/O=20,936.50 MiB (20.45 GiB)`, `lookahead=1,141/2,861 (39.88% prec)`, and `inline chains=2,213 / hits=1,688`. Both `START_TOKEN` and `END_TOKEN` markers were recovered verbatim.
-- **Patch 11 online look-ahead auto-gate:** Remained active throughout the 26K audit (`39.88%` precision) and the warm daemon run (`43.2%` precision on `/metrics`), and triggered a single cooldown (`precision 11.7% < 15.0%`) near the tail of the 512-token short decode, cutting direct I/O to `20.60 GiB` (vs. `21.28 GiB` in Patch 10).
+- **Patch 11 online look-ahead auto-gate:** Remained active throughout the 26K audit (`39.88%` precision) and the warm server run (`43.2%` precision on `/metrics`), and triggered a single cooldown (`precision 11.7% < 15.0%`) near the tail of the 512-token short decode, cutting direct I/O to `20.60 GiB` (vs. `21.28 GiB` in Patch 10).
 - **Patch 12 abort rollback (`tests/test_patch8_abort_rollback.cpp`, live on Qwen4-35B):** `ALL_PASS` (`changed_bytes=0`, `max_logits_diff=0.000000` on both L0 and L4 aborts, clean resume, `CAP0_INVALIDATE pos_max=-1`).
 - **Patch 13 two-tier RAM + `F_NOCACHE` SSD `.mfcache` prompt cache (`-c 262144 -cram 1 --cache-ssd-dir ... --metrics`):**
   - `ALL_PASS`; Anthropic `POST /v1/messages` returned `200 OK`.
   - SSD spill & restore: `838` tokens (`258.17 MiB` state) spilled to `.mfcache` (`MFPC0001`, `F_NOCACHE` + `F_RDAHEAD=0`) and restored in **`79.60 ms`**.
   - Cross-restart persistence: re-indexed `2` persisted prompts (`510.9 MiB`) in **`0.63 ms`** on startup and restored `847` tokens in **`87.66 ms`**.
-  - `/metrics`: exposed `macflash_prompt_cache_ssd_*`, `macflash_moe_hits_small_total`, `macflash_moe_misses_small_total`, and `32` per-layer `macflash_moe_layer_misses_total{layer="..."}` series.
-- **Daemon lifecycle & auto-quant (`macflash up` / `down` / `pull`):**
-  - `GET /ui` (`200 OK`, `9,976 B`), `GET /v1/models` listed `qwen4-35b-a3b-ud-iq4_xs`, live `/api/status` reported `worker_phys=9.19 GiB` and `90.58%` MoE hit rate (`64,536` hits / `6,714` misses), and `./macflash down` exited cleanly leaving `0` orphan `llama-server` processes. System-wide `swap_delta` during the daemon run was `+275.4 MiB` (`1,454.2 → 1,729.7 MiB`, `vm_pressure_level=2`).
-  - `./macflash pull --dry-run unsloth/Qwen3-30B-A3B-GGUF --ram-gib 24` auto-selected `UD-Q4_K_XL` (`16.50 GiB`).
+  - `/metrics`: exposed `macflash_prompt_cache_ssd_*`, `macflash_moe_hits_small_total`, `macflash_moe_misses_small_total`, and `32` per-layer `macflash_moe_layer_misses_total{layer="..."}` series (`90.58%` MoE hit rate, `64,536` hits / `6,714` misses).
+- **Pareto auto-quant (`macflash pull --dry-run`):** Defaults across all Mac RAM tiers (16–128 GB) to `UD-IQ4_XS` (`29.84 GiB`; override any precision with `qwen4-35b:QUANT`).
 
 ### Patch 14 Live Dynamic Elastic Memory Verification (`POST /macflash/memory`)
 
@@ -174,4 +172,20 @@ Measured live on the same 24 GB Apple M4 Pro running `Qwen4-35B-A3B-UD-IQ4_XS` (
 
 - **Instant XNU physical footprint release:** `madvise(MADV_FREE_REUSABLE)` on parked tail slots reclaimed **`4,024,696,832` bytes (`3.75 GiB`)** of MoE cache plus spilled `200.2 MB` of RAM prefix cache to SSD, dropping actual `ri_phys_footprint` by **`4,029.28 MiB` (`3.93 GiB`)** in **`98.77 ms`** without restarting the worker, rebuilding Metal graphs, or breaking active sessions.
 - **CRF-Guided Hot-Expert Compaction:** Before releasing tail pages, MacFlash migrated **`872`** highest-CRF experts from tail slots into head slots via unified-memory `memcpy` and refreshed the Patch 10 GPU inline cache map.
-- **Zero-regression telemetry:** `/metrics` emitted all 5 Patch 14 series (`macflash_moe_cache_active_bytes`, `macflash_moe_cache_max_bytes`, `macflash_moe_shrink_events_total 1`, `macflash_moe_grow_events_total 1`, `macflash_moe_compacted_experts_total 872`). Unit tests (`tests/test_macflash_pkg.py`, 27/27 PASS) and C++ prompt cache tests (`tests/test_patch13_prompt_cache.cpp`, `ALL_PASS`) verified host-aware `vm_stat` tightening, strict `-cram 0` live spill, AIMD shrink/deadband/grow transitions, and both hard floors (`os_reserve_gib` and `min_moe_cache_mib >= 1024 MiB`).
+- **`20+ tok/s` Basic MoE Floor Calibration (M4 Pro live sweep, `K=8` pinned, `MTP-3 on`):** Live hot-shrink measurements across `3,584 / 3,072 / 2,560 MiB` recorded **`20.92 tok/s`** at `3,668 MiB` active (`7.03 GiB` phys), dropping to `17.07 tok/s` at `3,176 MiB` and `16.47 tok/s` at `2,684 MiB`. Accordingly, the default Basic MoE floor is derived from pure unpinned-expert Zipf physics (`~27%` of unpinned experts: **`3,584 MiB`** on 24 GB / **`3,136 MiB`** on 32 GB balanced Qwen4-35B) so dynamic shrink preserves **`20+ tok/s`** decode.
+- **Zero-regression telemetry:** `/metrics` emitted all 5 Patch 14 series (`macflash_moe_cache_active_bytes`, `macflash_moe_cache_max_bytes`, `macflash_moe_shrink_events_total 1`, `macflash_moe_grow_events_total 1`, `macflash_moe_compacted_experts_total 872`). Unit tests (`python3 -B -m unittest discover -s tests -v`) and C++ prompt cache tests (`bash tests/check_prompt_cache.sh`, `ALL_PASS`) verify host-aware `vm_stat` tightening, strict `-cram 0` live spill, `ElasticMemoryGuard` AIMD shrink/deadband/grow transitions, backend floor latching, and both hard floors (`os_reserve_gib` and the `20+ tok/s` Basic MoE floor).
+
+### Patch 15 Live Elastic MoE Cache Reservation Verification (`--moe-cache-mib 5888 --moe-cache-initial-mib 4416`)
+
+Measured live on the same 24 GB Apple M4 Pro running `Qwen4-35B-A3B-UD-IQ4_XS` (`-c 262144`, `K=8` pinned layers, `-cram 0 --cache-ssd-dir ... --metrics`, greedy `temperature=0`, `seed=42`, `max_tokens=128`) across a single uninterrupted server lifecycle:
+
+| Phase | Active / Reserved MoE Budget | RAM Prefix Cache | Control Latency | Process `phys_footprint` | Decode (`tg`) | Greedy Output Parity |
+| --- | ---: | ---: | ---: | ---: | ---: | :---: |
+| **0. Tightened Boot** | `4,413 / 5,885 MiB` | `0 MiB` *(SSD)* | `5.08 s` boot | **`3,196.3 MiB`** (`3.12 GiB`, zero boot spike) | — | — |
+| **1. Initial Active Run** | `4,413 / 5,885 MiB` | `0 MiB` | — | **`6,913.6 MiB`** (`6.75 GiB` peak) | `24.88 tok/s` | Baseline |
+| **2. Live Shrink (Basic Floor)** | **`3,583 / 5,885 MiB`** | `0 MiB` | **`18.20 ms`** *(379 compacted, `-830.4 MiB`)* | **`6,083.2 MiB`** (`5.94 GiB`) | `27.83 tok/s` | **100% Exact Match** |
+| **3a. Live Grow Step 1** | `5,438 / 5,885 MiB` | `0 MiB` | **`0.57 ms`** | demand-paged | — | — |
+| **3b. Full Reserved Ceiling** | **`5,885 / 5,885 MiB`** | **`512 MiB`** | **`0.35 ms`** | **`7,556.2 MiB`** (`7.38 GiB`) | **`31.72 tok/s`** | **100% Exact Match** |
+
+- **Zero boot-time memory spike confirmed on real Apple Silicon:** Skipping full-buffer `memset` on lazy `vm_allocate()` Metal shared buffers and parking `[n_slots_active .. n_slots)` via `MADV_FREE_REUSABLE` kept initial `ri_phys_footprint` at **`3.12 GiB`** at boot and **`6.75 GiB`** during inference while still reserving the full `5,885 MiB` ceiling.
+- **Zero-restart full recovery:** Growing from `3,583 → 5,438 → 5,885 MiB` plus restoring `512 MiB` RAM prefix cache completed in **`0.57 ms` + `0.35 ms`** without restarting `llama-server` or losing active 256K sessions, lifting decode speed to **`31.72 tok/s`** with **100% exact greedy parity**.

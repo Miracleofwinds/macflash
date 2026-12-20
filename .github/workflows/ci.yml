@@ -39,7 +39,7 @@ jobs:
           chmod +x macflash
           ./macflash doctor
 
-      - name: Clone pinned llama.cpp, apply Patch 1-14, and build Metal targets
+      - name: Clone pinned llama.cpp, apply Patch 1-15, and build Metal targets
         run: |
           ./macflash install --jobs 4
 

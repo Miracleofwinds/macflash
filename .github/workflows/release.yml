@@ -18,7 +18,7 @@ jobs:
       - name: Install build tools
         run: command -v cmake >/dev/null || brew install cmake
 
-      - name: Build patched llama.cpp (Patch 1-14, Metal Release)
+      - name: Build patched llama.cpp (Patch 1-15, Metal Release)
         run: ./macflash install --portable -j $(sysctl -n hw.ncpu)
 
       - name: Build standalone Metal prototypes

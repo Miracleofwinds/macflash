@@ -1,9 +1,8 @@
-"""Unified CLI entry point for MacFlash (preserves all legacy commands + full-auto daemon commands)."""
+"""Single-model CLI entry point for MacFlash (dedicated to Qwen4-35B-A3B on Apple Silicon)."""
 
 from __future__ import annotations
 
 import argparse
-import asyncio
 import hashlib
 import json
 import os
@@ -11,24 +10,14 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
-from .daemon import (
-    DAEMON_LOG_FILE,
-    DAEMON_PID_FILE,
-    DAEMON_STATE_FILE,
-    MacFlashDaemon,
-    daemon_api_url,
-    daemon_get,
-    request_daemon_stop,
-    daemon_is_running,
-    daemon_post,
-)
-from .gguf import inspect_gguf
+from .elastic import ElasticMemoryGuard
+from .gguf import inspect_gguf, is_auxiliary_gguf
 from .hardware import GIB, MIB, probe_hardware
 from .planner import (
     DEFAULT_LLAMA_DIR,
@@ -43,23 +32,14 @@ from .planner import (
     check_plan_budget,
     plan_to_dict,
 )
-from .pull import pull_model
-from .registry import (
-    CONFIG_DIR,
-    DEFAULT_MODELS_DIR,
-    AmbiguousModelError,
-    count_mmproj_references,
-    discover_models,
-    is_path_managed,
-    load_config,
-    resolve_model_record,
-    update_model_override,
-)
+from .pull import DEFAULT_MODELS_DIR, pull_model
 
 LLAMA_REPO_URL = "https://github.com/ggml-org/llama.cpp.git"
 LLAMA_BASE_COMMIT = "fdbe493884ea993bd5caf510827fc8acf5d29b3c"
 # Full binary diff against the pinned base for MacFlash 1245a26 (before Patch 13/14).
 LEGACY_PATCH_DIGESTS = {"f05669908fa436545a245a94b54afaff402209ef757c5697fc2ae90247f69c10"}
+
+_NON_FIRST_SHARD_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 
 
 def _migrate_known_patch(llama_dir: Path) -> bool:
@@ -72,7 +52,6 @@ def _migrate_known_patch(llama_dir: Path) -> bool:
     ])
     if hashlib.sha256(old).hexdigest() not in LEGACY_PATCH_DIGESTS:
         return False
-    # Validate against the pristine index before touching the working files.
     if subprocess.run(git + ["apply", "--cached", "--check", str(PATCH_FILE)]).returncode:
         return False
     print("[macflash install] Upgrading the previous MacFlash patch ...")
@@ -85,12 +64,30 @@ def _migrate_known_patch(llama_dir: Path) -> bool:
     return True
 
 
-def _engine_outdated(llama_dir: Path) -> bool:
-    # Prebuilt archives do not contain an upstream Git checkout.
-    if not (llama_dir / ".git").exists():
-        return False
-    stamp = llama_dir / "build" / "macflash-patch.sha256"
-    return not stamp.is_file() or stamp.read_text().strip() != hashlib.sha256(PATCH_FILE.read_bytes()).hexdigest()
+def find_default_model(models_dir: Path = DEFAULT_MODELS_DIR) -> Path | None:
+    """Locate the default local Qwen4-35B GGUF (or newest managed GGUF) when model path is omitted."""
+    if not models_dir.exists():
+        return None
+    candidates: list[tuple[int, float, int, Path]] = []
+    for p in models_dir.rglob("*.gguf"):
+        if not p.is_file():
+            continue
+        name_low = p.name.lower()
+        if "mmproj" in name_low or is_auxiliary_gguf(str(p)):
+            continue
+        m = _NON_FIRST_SHARD_RE.search(p.name)
+        if m and int(m.group(1)) != 1:
+            continue
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        is_qwen4 = 1 if "qwen4" in str(p).lower() else 0
+        candidates.append((is_qwen4, st.st_mtime, st.st_size, p))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return candidates[0][3]
 
 
 def print_plan(plan: ExecutionPlan, cmd: list[str] | None = None) -> None:
@@ -114,15 +111,21 @@ def print_plan(plan: ExecutionPlan, cmd: list[str] | None = None) -> None:
     if plan.use_cmoe:
         pinned_s = f"K={len(plan.pinned_layers)} {plan.pinned_layers} ({plan.pin_source})" if plan.pinned_layers else f"none ({plan.pin_source})"
         pct = 100.0 * (plan.moe_cache_mib + sum(m.moe_layer_bytes[i] for i in plan.pinned_layers) / MIB) / max(1.0, m.total_moe_bytes / MIB)
-        print(f"MoE Pool : -cmoe --moe-cache-mib {plan.moe_cache_mib} | Pinned: {pinned_s} | ~{min(100.0, pct):.1f}% resident")
+        floor_s = f" (basic floor {plan.min_moe_cache_mib} MiB)" if plan.min_moe_cache_mib > 0 else ""
+        if plan.ideal_moe_cache_mib > plan.moe_cache_mib:
+            cache_s = f"--moe-cache-mib {plan.ideal_moe_cache_mib} --moe-cache-initial-mib {plan.moe_cache_mib}{floor_s}"
+        else:
+            cache_s = f"--moe-cache-mib {plan.moe_cache_mib}{floor_s}"
+        print(f"MoE Pool : -cmoe {cache_s} | Pinned: {pinned_s} | ~{min(100.0, pct):.1f}% resident")
     elif plan.use_fit_on:
         print("MoE Pool : Over-RAM dense fallback (-fit on partial offload)")
     else:
         print("MoE Pool : 100% GPU resident (no -cmoe offload needed)")
+    tps_s = f" | ~{plan.est_decode_tps:.1f} tok/s est." if plan.est_decode_tps > 0 and m.role not in ("embedding", "rerank") else ""
     print(
         f"Budget   : Non-MoE {m.non_moe_gpu_bytes/MIB:.0f} MiB + KV/RS {plan.est_kv_rs_mib} MiB + "
         f"Compute {plan.est_compute_mib} MiB -> Total Metal ~{plan.est_metal_total_mib} MiB "
-        f"(~{plan.est_phys_gib:.2f} GiB phys, 0 swap target)"
+        f"(~{plan.est_phys_gib:.2f} GiB phys, 0 swap target){tps_s}"
     )
     if not plan.fits_budget:
         print(f"Status   : OVER BUDGET — {plan.budget_error}")
@@ -307,7 +310,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         print(f"[macflash install] Cloning llama.cpp into {llama_dir} ...")
         subprocess.check_call(["git", "clone", LLAMA_REPO_URL, str(llama_dir)])
     if not (llama_dir / ".git").exists():
-        print(f"ERROR: {llama_dir} is not a llama.cpp checkout. For a prebuilt release run ./macflash up. "
+        print(f"ERROR: {llama_dir} is not a llama.cpp checkout. For a prebuilt release run ./macflash pull && ./macflash serve. "
               "To build separately, specify a new --llama-dir.", file=sys.stderr)
         return 1
     head = subprocess.check_output(["git", "-C", str(llama_dir), "rev-parse", "HEAD"], text=True).strip()
@@ -352,14 +355,34 @@ def cmd_install(args: argparse.Namespace) -> int:
     ])
     _fixup_macos_rpaths(build_dir / "bin")
     (build_dir / "macflash-patch.sha256").write_text(hashlib.sha256(PATCH_FILE.read_bytes()).hexdigest() + "\n")
-    print("[macflash install] Build complete! Run: ./macflash up")
+    print("[macflash install] Build complete! Next: ./macflash pull && ./macflash serve")
     return 0
+
+
+def _resolve_model_path(args: argparse.Namespace) -> Path:
+    raw_model = getattr(args, "model", None)
+    if raw_model and str(raw_model).startswith("-"):
+        # Handle `macflash serve -- --temp 0.6` when optional model is omitted before extra flags
+        ex = list(getattr(args, "extra", None) or [])
+        args.extra = [raw_model] + ex
+        raw_model = None
+        args.model = None
+    if raw_model:
+        # HF snapshot filenames identify shards. Their resolved blob names do not.
+        return Path(raw_model).expanduser().absolute()
+    found = find_default_model()
+    if found is None:
+        raise FileNotFoundError(
+            f"No local Qwen4-35B GGUF found in {DEFAULT_MODELS_DIR}. "
+            "Run `./macflash pull` or pass a GGUF path explicitly."
+        )
+    return found
 
 
 def _make_plan(args: argparse.Namespace) -> ExecutionPlan:
     hw = probe_hardware(args.ram_gib)
-    # HF snapshot filenames identify shards. Their resolved blob names do not.
-    model = inspect_gguf(Path(args.model).expanduser().absolute())
+    model_path = _resolve_model_path(args)
+    model = inspect_gguf(model_path)
     return build_plan(
         hw=hw,
         model=model,
@@ -373,7 +396,11 @@ def _make_plan(args: argparse.Namespace) -> ExecutionPlan:
 
 
 def cmd_plan(args: argparse.Namespace) -> int:
-    plan = _make_plan(args)
+    try:
+        plan = _make_plan(args)
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     cmd = build_llama_args(
         plan, "serve", Path(args.llama_dir),
         host=args.host, port=args.port, alias=args.alias, slot_dir=Path(args.slot_dir),
@@ -385,12 +412,44 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_server_with_elastic_guard(plan: ExecutionPlan, cmd: list[str], host: str, port: int) -> int:
+    """Spawn llama-server and run Patch 14 live ElasticMemoryGuard until clean exit."""
+    guard = ElasticMemoryGuard(plan, host=host, port=port)
+    proc = subprocess.Popen(cmd)
+    guard.start()
+
+    prev_sigint = signal.getsignal(signal.SIGINT)
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+
+    def _forward_signal(signum: int, _frame: object) -> None:
+        if proc.poll() is None:
+            try:
+                proc.send_signal(signum)
+            except OSError:
+                pass
+
+    signal.signal(signal.SIGINT, _forward_signal)
+    signal.signal(signal.SIGTERM, _forward_signal)
+    try:
+        return proc.wait()
+    finally:
+        guard.stop()
+        signal.signal(signal.SIGINT, prev_sigint)
+        signal.signal(signal.SIGTERM, prev_sigterm)
+
+
 def cmd_serve_or_run(args: argparse.Namespace, mode: str) -> int:
-    plan = _make_plan(args)
+    try:
+        plan = _make_plan(args)
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    host = getattr(args, "host", "127.0.0.1")
+    port = getattr(args, "port", 8000)
     cmd = build_llama_args(
         plan, mode, Path(args.llama_dir),
-        host=getattr(args, "host", "127.0.0.1"),
-        port=getattr(args, "port", 8000),
+        host=host,
+        port=port,
         alias=getattr(args, "alias", None),
         slot_dir=Path(getattr(args, "slot_dir", DEFAULT_SLOT_DIR)),
         prompt=getattr(args, "prompt", None),
@@ -407,13 +466,24 @@ def cmd_serve_or_run(args: argparse.Namespace, mode: str) -> int:
     if not Path(cmd[0]).exists():
         print(f"ERROR: binary not found: {cmd[0]}\nRun `./macflash install` first.", file=sys.stderr)
         return 1
+    use_elastic = (
+        mode == "serve"
+        and not bool(getattr(args, "no_elastic", False))
+        and (plan.use_cmoe or plan.ideal_cache_ram_mib > 0)
+    )
+    if use_elastic:
+        return _run_server_with_elastic_guard(plan, cmd, host, port)
     os.execv(cmd[0], cmd)
     return 0
 
 
 def cmd_calibrate(args: argparse.Namespace) -> int:
     args.pin_layers = "none"
-    plan = _make_plan(args)
+    try:
+        plan = _make_plan(args)
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     ok, err_msg, _ = check_plan_budget(plan)
     if not ok:
         print_plan(plan)
@@ -476,7 +546,11 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 
 
 def cmd_bench(args: argparse.Namespace) -> int:
-    plan = _make_plan(args)
+    try:
+        plan = _make_plan(args)
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     ok, err_msg, _ = check_plan_budget(plan)
     if not ok:
         print_plan(plan)
@@ -519,131 +593,6 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return subprocess.call(bcmd)
 
 
-def cmd_up(args: argparse.Namespace) -> int:
-    existing = daemon_is_running()
-    if existing:
-        print(f"MacFlash daemon already running (pid={existing}). Use `./macflash status` or `./macflash down`.")
-        return 0
-
-    llama_dir = Path(args.llama_dir)
-    if not bin_path(llama_dir, "llama-server").exists() or _engine_outdated(llama_dir):
-        print("[macflash up] Installing or updating llama-server ...")
-        rc = cmd_install(args)
-        if rc != 0:
-            return rc
-
-    if getattr(args, "_daemon_child", False) or args.foreground:
-        daemon = MacFlashDaemon(
-            host=args.host,
-            port=args.port,
-            profile=args.profile,
-            llama_dir=llama_dir,
-            extra_model_dirs=[Path(d) for d in (args.model_dir or [])],
-            include_external=False if args.no_external else None,
-        )
-        asyncio.run(daemon.serve_forever())
-        return 0
-
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    child_cmd = [
-        sys.executable, str(ROOT_DIR / "macflash"),
-        "up", "--foreground",
-        "--host", args.host, "--port", str(args.port),
-        "--profile", args.profile, "--llama-dir", str(llama_dir),
-    ]
-    for d in (args.model_dir or []):
-        child_cmd += ["--model-dir", d]
-    if args.no_external:
-        child_cmd += ["--no-external"]
-
-    lf = open(DAEMON_LOG_FILE, "ab")
-    proc = subprocess.Popen(child_cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
-    lf.close()
-
-    for _ in range(40):
-        if proc.poll() is not None:
-            print(f"ERROR: daemon failed to start (see {DAEMON_LOG_FILE})", file=sys.stderr)
-            return 1
-        try:
-            url = daemon_api_url("/health")
-            if url and daemon_is_running() == proc.pid:
-                with urllib.request.urlopen(url, timeout=1) as response:
-                    info = json.load(response)
-                if info.get("pid") == proc.pid and info.get("status") == "ok":
-                    base = url.removesuffix("/health")
-                    print(f"MacFlash daemon UP (pid={proc.pid})")
-                    print(f"  Dashboard : {base}/ui")
-                    print(f"  OpenAI    : {base}/v1")
-                    print(f"  Anthropic : {base} (POST /v1/messages)")
-                    print(f"  Log       : {DAEMON_LOG_FILE}")
-                    return 0
-        except (OSError, ValueError):
-            pass
-        time.sleep(0.25)
-    print(f"ERROR: daemon readiness unconfirmed. Check {DAEMON_LOG_FILE} and ./macflash status.", file=sys.stderr)
-    return 1
-
-
-def cmd_down(args: argparse.Namespace) -> int:
-    pid = daemon_is_running()
-    if not pid:
-        if DAEMON_PID_FILE.exists() or DAEMON_STATE_FILE.exists():
-            print("Cannot confirm the MacFlash instance. No process was signalled.", file=sys.stderr)
-            return 1
-        print("MacFlash daemon is not running.")
-        return 0
-    if not request_daemon_stop(pid):
-        print("Could not confirm the stop request. Check ./macflash status.", file=sys.stderr)
-        return 1
-    for _ in range(120):
-        try:
-            if DAEMON_PID_FILE.read_text().strip() != str(pid):
-                break
-        except FileNotFoundError:
-            break
-        time.sleep(0.25)
-    else:
-        print(f"Still waiting for MacFlash to shut down. Check {DAEMON_LOG_FILE}.", file=sys.stderr)
-        return 1
-    print(f"MacFlash daemon stopped (pid={pid}).")
-    return 0
-
-
-def cmd_status(args: argparse.Namespace) -> int:
-    pid = daemon_is_running()
-    if not pid:
-        print("MacFlash daemon: STOPPED")
-        return 1
-    st = daemon_get("/api/status")
-    hw = st["hardware"]
-    print(f"MacFlash daemon: RUNNING (pid={pid}) | {hw['chip']} | swap_delta={st['swap_delta_mib']:+.1f} MiB | pressure={hw['vm_pressure_level']}")
-    print(f"Models: {len(st['models'])} discovered | Active workers: {len(st['workers'])}")
-    for w in st["workers"]:
-        print(f"  - {w['model_id']} (pid={w['pid']}, port={w['port']}, {w['phys_footprint_gib']:.2f} GiB phys, idle={w['idle_s']:.0f}s)")
-    return 0
-
-
-def cmd_ls(args: argparse.Namespace) -> int:
-    cfg = load_config()
-    extra = [Path(d) for d in (args.model_dir or [])]
-    recs = discover_models(cfg, extra_dirs=extra, include_external=False if args.no_external else None)
-    hw = probe_hardware()
-    if not recs:
-        print(f"No GGUF models found. Drop models in {DEFAULT_MODELS_DIR} or run `./macflash pull qwen4-35b`.")
-        return 0
-    print(f"{'ID':38s} {'ROLE':9s} {'ARCH':12s} {'DISK':8s} {'MODE':14s} {'PIN'}")
-    print("-" * 92)
-    for mid, rec in sorted(recs.items()):
-        pl = build_plan(hw, rec.info, profile=cfg.get("profile", "balanced"))
-        mode = f"cmoe:{pl.moe_cache_mib}M" if pl.use_cmoe else ("fit-on" if pl.use_fit_on else "full-gpu")
-        print(f"{mid:38s} {rec.info.role:9s} {rec.info.arch:12s} {rec.info.total_disk_bytes/GIB:6.2f}G {mode:14s} {'yes' if rec.pinned else 'no'}")
-    return 0
-
-
-def cmd_ps(args: argparse.Namespace) -> int:
-    return cmd_status(args)
-
-
 def cmd_pull(args: argparse.Namespace) -> int:
     hw = probe_hardware(args.ram_gib)
     dest = Path(args.dest).expanduser() if args.dest else DEFAULT_MODELS_DIR
@@ -653,103 +602,13 @@ def cmd_pull(args: argparse.Namespace) -> int:
     return 0 if res is not None else 1
 
 
-def cmd_load(args: argparse.Namespace) -> int:
-    res = daemon_post("/api/models/load", {"model": args.model})
-    print(json.dumps(res))
-    return 0
-
-
-def cmd_unload(args: argparse.Namespace) -> int:
-    res = daemon_post("/api/models/unload", {"model": args.model})
-    print(json.dumps(res))
-    return 0
-
-
-def cmd_pin(args: argparse.Namespace, pin_val: bool) -> int:
-    if daemon_is_running():
-        res = daemon_post("/api/models/pin", {"model": args.model, "pin": pin_val})
-        print(json.dumps(res))
-        return 0
-    recs = discover_models()
-    try:
-        rec = resolve_model_record(recs, args.model, raise_on_ambiguous=True)
-    except AmbiguousModelError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 1
-    mid = rec.id if rec else args.model
-    update_model_override(mid, {"pin": pin_val})
-    print(f"{mid}: pinned={pin_val}")
-    return 0
-
-
-def remove_managed_model(
-    model_query: str,
-    *,
-    cfg: dict[str, Any] | None = None,
-    managed_root: Path = DEFAULT_MODELS_DIR,
-    extra_dirs: list[Path] | None = None,
-    include_external: bool = True,
-) -> tuple[bool, str]:
-    """Safely delete a MacFlash-managed model without touching custom/external directories or shared mmproj files."""
-    all_recs = discover_models(
-        cfg=cfg,
-        extra_dirs=extra_dirs,
-        include_external=include_external,
-        managed_root=managed_root,
-    )
-    try:
-        rec = resolve_model_record(all_recs, model_query, allow_substring=False, raise_on_ambiguous=True)
-    except AmbiguousModelError as e:
-        return False, f"ERROR: {e}"
-    if rec is None:
-        return (
-            False,
-            f"ERROR: exact model match not found: '{model_query}' "
-            "(substring matching is disabled for `rm` to prevent accidental deletion; run `macflash ls` to see exact IDs)",
-        )
-    if not rec.managed or not all(is_path_managed(sp, managed_root) for sp in rec.info.shards):
-        return (
-            False,
-            f"ERROR: refusing to delete unmanaged model '{rec.id}' (source={rec.source}, path={rec.info.primary_path}). "
-            f"Only models inside {managed_root} can be removed by `macflash rm`.",
-        )
-
-    for sp in rec.info.shards:
-        sp.unlink(missing_ok=True)
-
-    mmproj_note = ""
-    mmproj = rec.info.mmproj_path
-    if mmproj is not None and mmproj.exists():
-        if not is_path_managed(mmproj, managed_root):
-            mmproj_note = " (kept external mmproj)"
-        else:
-            ref_cnt = count_mmproj_references(all_recs, mmproj, exclude_id=rec.id)
-            if ref_cnt > 0:
-                mmproj_note = f" (kept shared mmproj {mmproj.name}, referenced by {ref_cnt} other model(s))"
-            else:
-                mmproj.unlink(missing_ok=True)
-                mmproj_note = f" + removed unreferenced mmproj {mmproj.name}"
-
-    parent = rec.info.primary_path.parent
-    try:
-        if is_path_managed(parent, managed_root) and not any(parent.iterdir()):
-            parent.rmdir()
-    except OSError:
-        pass
-    return True, f"Removed {rec.id} ({len(rec.info.shards)} shard(s)){mmproj_note}"
-
-
-def cmd_rm(args: argparse.Namespace) -> int:
-    ok, msg = remove_managed_model(args.model)
-    if not ok:
-        print(msg, file=sys.stderr)
-        return 1
-    print(msg)
-    return 0
-
-
 def _add_plan_flags(p: argparse.ArgumentParser) -> None:
-    p.add_argument("model", help="Path to GGUF model (or shard 00001-of-NNNNN.gguf)")
+    p.add_argument(
+        "model",
+        nargs="?",
+        default=None,
+        help="Path to GGUF model (default: auto-detect Qwen4-35B in ~/.macflash/models)",
+    )
     p.add_argument("--profile", choices=("eco", "balanced", "max"), default="balanced")
     p.add_argument("--ctx", default="auto")
     p.add_argument("--mtp", choices=("auto", "on", "off"), default="auto")
@@ -763,43 +622,20 @@ def _add_plan_flags(p: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="macflash",
-        description="MacFlash: Zero-Config Memory-First Apple Silicon MoE Inference Engine",
+        description="MacFlash: Memory-First Apple Silicon Inference Engine for Qwen4-35B-A3B",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_up = sub.add_parser("up", help="Start full-auto multi-model daemon (OpenAI + Anthropic + /ui)")
-    p_up.add_argument("--host", default="127.0.0.1")
-    p_up.add_argument("--port", type=int, default=8000)
-    p_up.add_argument("--profile", choices=("eco", "balanced", "max"), default="balanced")
-    p_up.add_argument("--model-dir", action="append", default=None)
-    p_up.add_argument("--no-external", action="store_true")
-    p_up.add_argument("--foreground", action="store_true")
-    p_up.add_argument("--llama-dir", default=str(DEFAULT_LLAMA_DIR))
-
-    sub.add_parser("down", help="Stop MacFlash daemon and all workers")
-    sub.add_parser("status", help="Show daemon status and live memory/swap telemetry")
-    sub.add_parser("ps", help="Alias for status")
-
-    p_ls = sub.add_parser("ls", help="List discovered GGUF models across local, LM Studio & HF Cache")
-    p_ls.add_argument("--model-dir", action="append", default=None)
-    p_ls.add_argument("--no-external", action="store_true")
-
-    p_pull = sub.add_parser("pull", help="Auto-select best quant for this Mac and download GGUF from HF")
-    p_pull.add_argument("repo", help="HF repo or alias (e.g. qwen4-35b, unsloth/Qwen3-30B-A3B-GGUF[:Q4_K_M])")
+    p_pull = sub.add_parser("pull", help="Auto-select Pareto sweet-spot quant for Qwen4-35B-A3B and download from HF")
+    p_pull.add_argument(
+        "repo",
+        nargs="?",
+        default="qwen4-35b",
+        help="Model alias or HF repo (default: qwen4-35b; override quant with qwen4-35b:UD-IQ4_XS)",
+    )
     p_pull.add_argument("--dest", default=None)
     p_pull.add_argument("--ram-gib", type=float, default=None)
     p_pull.add_argument("--dry-run", action="store_true")
-
-    p_ld = sub.add_parser("load", help="Pre-load a model into the running daemon")
-    p_ld.add_argument("model")
-    p_ul = sub.add_parser("unload", help="Unload a running model worker")
-    p_ul.add_argument("model")
-    p_pin = sub.add_parser("pin", help="Pin a model so LRU eviction keeps it resident")
-    p_pin.add_argument("model")
-    p_unpin = sub.add_parser("unpin", help="Unpin a model")
-    p_unpin.add_argument("model")
-    p_rm = sub.add_parser("rm", help="Delete a managed model from ~/.macflash/models")
-    p_rm.add_argument("model")
 
     p_doc = sub.add_parser("doctor", help="Inspect Apple Silicon hardware, Metal ceiling, and binaries")
     p_doc.add_argument("--ram-gib", type=float, default=None)
@@ -810,12 +646,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail if any binary is missing, broken, or has non-relocatable rpath/dylib dependencies",
     )
 
-    p_ins = sub.add_parser("install", help="Clone pinned llama.cpp, apply MacFlash Patch 1-14, and build")
+    p_ins = sub.add_parser("install", help="Clone pinned llama.cpp, apply MacFlash Patch 1-15, and build")
     p_ins.add_argument("--jobs", "-j", type=int, default=None)
     p_ins.add_argument("--llama-dir", default=str(DEFAULT_LLAMA_DIR))
-    p_ins.add_argument("--portable", action="store_true", help="Disable -mcpu=native (GGML_NATIVE=OFF) for M1-M4 portable release builds")
+    p_ins.add_argument("--portable", action="store_true", help="Disable -mcpu=native (GGML_NATIVE=OFF) for M1-M6 portable release builds")
 
-    p_plan = sub.add_parser("plan", help="Inspect GGUF & compute optimal Long-Context-First plan")
+    p_plan = sub.add_parser("plan", help="Inspect GGUF & compute optimal memory-first plan")
     _add_plan_flags(p_plan)
     p_plan.add_argument("--json", action="store_true")
     p_plan.add_argument("--host", default="127.0.0.1")
@@ -823,12 +659,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--alias", default=None)
     p_plan.add_argument("--slot-dir", default=str(DEFAULT_SLOT_DIR))
 
-    p_srv = sub.add_parser("serve", help="Start single-model llama-server with auto-tuned plan")
+    p_srv = sub.add_parser("serve", help="Start Qwen4-35B API server (OpenAI + Anthropic + Patch 13-15 elastic guard)")
     _add_plan_flags(p_srv)
     p_srv.add_argument("--host", default="127.0.0.1")
     p_srv.add_argument("--port", type=int, default=8000)
     p_srv.add_argument("--alias", default=None)
     p_srv.add_argument("--slot-dir", default=str(DEFAULT_SLOT_DIR))
+    p_srv.add_argument("--no-elastic", action="store_true", help="Disable live Patch 14-15 elastic memory guard")
     p_srv.add_argument("--dry-run", action="store_true")
     p_srv.add_argument("extra", nargs=argparse.REMAINDER)
 
@@ -858,28 +695,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.cmd == "up":
-        return cmd_up(args)
-    if args.cmd == "down":
-        return cmd_down(args)
-    if args.cmd == "status":
-        return cmd_status(args)
-    if args.cmd == "ps":
-        return cmd_ps(args)
-    if args.cmd == "ls":
-        return cmd_ls(args)
     if args.cmd == "pull":
         return cmd_pull(args)
-    if args.cmd == "load":
-        return cmd_load(args)
-    if args.cmd == "unload":
-        return cmd_unload(args)
-    if args.cmd == "pin":
-        return cmd_pin(args, True)
-    if args.cmd == "unpin":
-        return cmd_pin(args, False)
-    if args.cmd == "rm":
-        return cmd_rm(args)
     if args.cmd == "doctor":
         return cmd_doctor(args)
     if args.cmd == "install":
@@ -894,4 +711,4 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_calibrate(args)
     if args.cmd == "bench":
         return cmd_bench(args)
-    return 2
+    return 1

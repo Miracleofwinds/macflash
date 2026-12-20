@@ -1,67 +1,78 @@
-"""Exercise an unpacked MacFlash release with an isolated home and no model weights."""
+"""Exercise an unpacked MacFlash release with an isolated home and no real model weights."""
+
+from __future__ import annotations
+
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
-import threading
-import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 
-class OtherService(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b'{"status":"ok"}')
+def _write_mock_qwen4_gguf(path: Path) -> None:
+    """Write a tiny valid GGUF v3 header with Qwen4-35B-A3B metadata (0 tensors)."""
+    entries: list[tuple[str, int, bytes]] = [
+        ("general.architecture", 8, b"qwen4exp"),
+        ("general.name", 8, b"Qwen4-35B-A3B-Mock"),
+        ("qwen4exp.block_count", 4, struct.pack("<I", 40)),
+        ("qwen4exp.expert_count", 4, struct.pack("<I", 256)),
+        ("qwen4exp.expert_used_count", 4, struct.pack("<I", 8)),
+        ("qwen4exp.context_length", 4, struct.pack("<I", 262144)),
+    ]
+    buf = bytearray(b"GGUF" + struct.pack("<IQQ", 3, 0, len(entries)))
+    for k, vtype, raw in entries:
+        kb = k.encode("utf-8")
+        buf += struct.pack("<Q", len(kb)) + kb + struct.pack("<I", vtype)
+        if vtype == 8:
+            buf += struct.pack("<Q", len(raw)) + raw
+        else:
+            buf += raw
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(buf))
 
 
 def smoke(executable: Path, home: Path) -> None:
     env = dict(os.environ, HOME=str(home), PYTHONDONTWRITEBYTECODE="1", NO_PROXY="127.0.0.1")
     env.pop("PYTHONPATH", None)
-    state = home / ".macflash/daemon.json"
-    pid = home / ".macflash/daemon.pid"
 
-    def run(*args, success=True):
-        result = subprocess.run([str(executable), *args], cwd=home, env=env,
-                                capture_output=True, text=True, timeout=45)
+    def run(*args: str, success: bool = True) -> str:
+        result = subprocess.run(
+            [str(executable), *args],
+            cwd=home,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
         if (result.returncode == 0) != success:
-            raise RuntimeError(f"Unexpected result for {args}: {result.stdout} {result.stderr}")
+            raise RuntimeError(f"Unexpected result for {args}: rc={result.returncode}\n{result.stdout}\n{result.stderr}")
         return result.stdout
 
-    try:
-        with HTTPServer(("127.0.0.1", 0), OtherService) as busy:
-            thread = threading.Thread(target=busy.serve_forever, daemon=True)
-            thread.start()
-            try:
-                run("up", "--no-external", "--port", str(busy.server_port), success=False)
-                assert not state.exists() and not pid.exists()
-            finally:
-                busy.shutdown()
-                thread.join()
-        print(run("up", "--no-external", "--port", "0"))
-        st = json.loads(state.read_text())
-        assert st["pid"] == int(pid.read_text())
-        assert st["port"] > 0
-        client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        for endpoint in ("/health", "/ui", "/v1/models", "/api/status"):
-            with client.open(f"http://127.0.0.1:{st['port']}{endpoint}", timeout=5) as response:
-                assert response.status == 200
-                data = response.read()
-                if endpoint == "/health":
-                    assert json.loads(data)["pid"] == st["pid"]
-                if endpoint == "/v1/models":
-                    assert json.loads(data)["data"] == []
-                print(endpoint, response.status)
-        run("status")
-        run("up", "--no-external", "--port", "0")
-        assert st == json.loads(state.read_text())
-    finally:
-        if state.exists():
-            print(run("down"))
-    assert not state.exists() and not pid.exists()
-    run("status", success=False)
+    help_out = run("--help")
+    for cmd_name in ("pull", "plan", "serve", "run", "bench", "doctor"):
+        assert cmd_name in help_out, f"Missing command {cmd_name} in --help"
+
+    doc_out = run("doctor", "--strict")
+    assert "READY (relocatable)" in doc_out, doc_out
+    print("doctor --strict: OK")
+
+    mock_model = home / "Qwen4-35B-A3B-Mock.gguf"
+    _write_mock_qwen4_gguf(mock_model)
+
+    plan_raw = run("plan", "--json", "--ram-gib", "24", str(mock_model))
+    plan_data = json.loads(plan_raw)
+    assert plan_data["model"]["arch"] == "qwen4exp"
+    assert plan_data["plan"]["ctx_size"] == 262144
+    assert plan_data["plan"]["fits_budget"] is True
+    assert "serve_cmd" in plan_data
+    print("plan --json: OK")
+
+    serve_out = run("serve", "--dry-run", "--ram-gib", "24", str(mock_model))
+    assert "MacFlash Auto-Plan" in serve_out
+    assert "--alias qwen4-35b-a3b" in serve_out
+    print("serve --dry-run: OK")
 
 
 if __name__ == "__main__":

@@ -1,44 +1,61 @@
-"""Unit & regression tests for MacFlash Core (planner, pull, registry, router, EnginePool, cache manager, CLI)."""
+"""Unit & regression tests for MacFlash (Qwen4-35B-A3B single-model planner, pull, elastic guard, CLI)."""
 
 from __future__ import annotations
 
-import asyncio
+import contextlib
+import hashlib
 import io
 import json
+import os
+import socket
 import struct
+import subprocess
 import sys
 import tempfile
-import time
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from macflash_pkg.cache_manager import harvest_online_pins, prompt_cache_namespace
+from macflash_pkg import cli, planner
+from macflash_pkg.cache_manager import prompt_cache_namespace
 from macflash_pkg.cli import (
     _check_binary_runtime,
     build_parser,
     cmd_bench,
     cmd_doctor,
+    cmd_install,
     cmd_serve_or_run,
-    remove_managed_model,
+    find_default_model,
 )
-from macflash_pkg.daemon import parse_prometheus_metrics
-from macflash_pkg.engine import EngineBackend, EngineHandle
-from macflash_pkg.gguf import GGUFModelInfo, discover_shards, inspect_gguf
+from macflash_pkg.elastic import ElasticMemoryGuard, post_memory_control
+from macflash_pkg.gguf import GGUFModelInfo, discover_shards, inspect_gguf, is_auxiliary_gguf
 from macflash_pkg.hardware import GIB, MIB, HardwareInfo, compute_os_reserve_gib, parse_vm_stat_available_bytes
-from macflash_pkg.memory_manager import DynamicMemoryController, EnginePool, MemoryAdmissionError
-from macflash_pkg.planner import BUILTIN_QWEN4_40L_PINS, _load_calibrated_pins, build_llama_args, build_plan
-from macflash_pkg.pull import download_file_resumable, group_repo_ggufs, select_best_quant
-from macflash_pkg.registry import AmbiguousModelError, ModelRecord, discover_models
-from macflash_pkg.router import CapabilityMismatchError, ModelNotFoundError, route_model
+from macflash_pkg.planner import (
+    BUILTIN_QWEN4_40L_PINS,
+    _load_calibrated_pins,
+    build_llama_args,
+    build_plan,
+    check_plan_budget,
+)
+from macflash_pkg.pull import (
+    DEFAULT_QWEN4_REPO,
+    MODEL_ALIASES,
+    download_file_resumable,
+    group_repo_ggufs,
+    pull_model,
+    resolve_repo_and_quant,
+    select_best_quant,
+)
 
 
-def _make_hw(ram_gib: float, pressure: int = 1) -> HardwareInfo:
+def _make_hw(ram_gib: float, pressure: int = 1, available_ram_gib: float | None = None) -> HardwareInfo:
     ratio = 0.74 if ram_gib <= 24.5 else (0.75 if ram_gib <= 96.5 else 0.80)
-    return HardwareInfo(
-        chip=f"Test Apple Silicon {ram_gib:.0f}G",
+    chip = "Apple M4" if ram_gib <= 16.5 else ("Apple M4 Pro" if ram_gib <= 48.5 else "Apple M4 Max")
+    hw = HardwareInfo(
+        chip=chip,
         macos_version="15.0",
         ram_bytes=int(ram_gib * GIB),
         metal_rec_bytes=int(ram_gib * GIB * ratio),
@@ -46,45 +63,44 @@ def _make_hw(ram_gib: float, pressure: int = 1) -> HardwareInfo:
         swap_used_mib=0.0,
         vm_pressure_level=pressure,
     )
+    if available_ram_gib is not None:
+        hw.available_ram_gib = available_ram_gib
+    return hw
 
 
-def _make_model(**kwargs) -> GGUFModelInfo:
+def _make_qwen4(**kwargs) -> GGUFModelInfo:
     defaults = dict(
-        primary_path=Path("/tmp/test-model-00001-of-00002.gguf"),
-        shards=[Path("/tmp/test-model-00001-of-00002.gguf")],
-        arch="qwen3moe",
-        name="TestMoE",
-        n_layers=32,
-        n_experts=128,
+        primary_path=Path("/tmp/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"),
+        shards=[
+            Path("/tmp/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"),
+            Path("/tmp/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"),
+        ],
+        arch="qwen4exp",
+        name="Qwen4-35B-A3B",
+        n_layers=40,
+        n_experts=256,
         n_expert_used=8,
         ctx_train=262144,
         n_embd=2048,
-        n_head_kv=4,
-        head_k=128,
-        head_v=128,
-        n_kv_layers=32,
-        n_ssm_layers=0,
-        has_mtp=False,
-        engram_bytes=0,
-        non_moe_gpu_bytes=2 * GIB,
-        moe_layer_bytes={i: 512 * MIB for i in range(32)},
-        total_disk_bytes=18 * GIB,
+        n_head_kv=2,
+        head_k=256,
+        head_v=256,
+        n_kv_layers=10,
+        n_ssm_layers=30,
+        has_mtp=True,
+        engram_bytes=11 * GIB,
+        non_moe_gpu_bytes=2880 * MIB,
+        moe_layer_bytes={i: 416 * MIB for i in range(40)},
+        total_disk_bytes=int(29.84 * GIB),
     )
     defaults.update(kwargs)
     return GGUFModelInfo(**defaults)
 
 
-def _write_minimal_gguf(path: Path, payload: bytes = b"") -> None:
+def _write_minimal_gguf(path: Path, arch: str = "qwen4exp", payload: bytes = b"") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Valid GGUF v3 header with 0 tensors and 0 KV entries
-    path.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 0) + payload)
-
-
-def _write_gguf_with_name(path: Path, general_name: str, payload: bytes = b"") -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    key = b"general.name"
-    val = general_name.encode("utf-8")
-    # GGUF v3: 0 tensors, 1 KV entry (GGUF_TYPE_STRING = 8)
+    key = b"general.architecture"
+    val = arch.encode("utf-8")
     buf = (
         b"GGUF"
         + struct.pack("<IQQ", 3, 0, 1)
@@ -98,136 +114,208 @@ def _write_gguf_with_name(path: Path, general_name: str, payload: bytes = b"") -
     path.write_bytes(buf)
 
 
-class _FakeBackend(EngineBackend):
-    name = "fake"
-
-    def __init__(self) -> None:
-        self.started: list[str] = []
-        self.stopped: list[str] = []
-        self._alive: set[str] = set()
-
-    async def start(self, record, plan, *, prompt_cache_dir, log_dir):
-        self.started.append(record.id)
-        self._alive.add(record.id)
-        return EngineHandle(
-            record=record,
-            plan=plan,
-            backend_name=self.name,
-            port=19000 + len(self.started),
-            proc=None,
-            phys_footprint_bytes=int(plan.est_phys_gib * GIB),
-            reserved_bytes=int(plan.est_phys_gib * GIB),
-        )
-
-    async def stop(self, handle):
-        self.stopped.append(handle.record.id)
-        self._alive.discard(handle.record.id)
-
-    def is_alive(self, handle) -> bool:
-        return handle.record.id in self._alive
-
-    def refresh_footprint(self, handle) -> int:
-        return handle.phys_footprint_bytes if self.is_alive(handle) else 0
-
-    async def scrape_metrics(self, handle):
-        return {}, {}, {}
-
-    async def proxy_http(self, handle, method, target, headers, body, writer):
-        pass
+class TestHardwareTelemetry(unittest.TestCase):
+    def test_vm_stat_parsing_and_os_reserve_tiers(self):
+        sample = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               100000.
+Pages active:                             400000.
+Pages inactive:                           200000.
+Pages speculative:                         50000.
+Pages purgeable:                           50000.
+"""
+        avail_b = parse_vm_stat_available_bytes(sample)
+        self.assertEqual(avail_b, 400000 * 16384)
+        self.assertEqual(compute_os_reserve_gib(16.0), 3.25)
+        self.assertEqual(compute_os_reserve_gib(24.0), 4.0)
+        self.assertEqual(compute_os_reserve_gib(32.0), 4.5)
+        self.assertEqual(compute_os_reserve_gib(64.0), 5.5)
 
 
-class TestPlanner(unittest.TestCase):
-    def test_fused_gate_up_pin_regex(self):
-        hw = _make_hw(24.0)
-        m = _make_model(has_fused_gate_up=True)
-        pl = build_plan(hw, m, pin_layers_arg="1,5,9")
-        self.assertTrue(pl.use_cmoe)
-        self.assertIn("gate_up", pl.ot_spec)
-        self.assertIn(r"ffn_(gate|up|down|gate_up)_exps\.weight=MTL0", pl.ot_spec)
-
-    def test_over_ram_dense_safe_fit_on(self):
-        hw = _make_hw(24.0)
-        dense = _make_model(
-            arch="llama",
-            n_experts=0,
-            n_expert_used=0,
-            moe_layer_bytes={},
-            non_moe_gpu_bytes=40 * GIB,
-            total_disk_bytes=40 * GIB,
-        )
-        pl = build_plan(hw, dense)
-        self.assertFalse(pl.use_cmoe)
-        self.assertTrue(pl.use_fit_on)
-        self.assertEqual(pl.cache_ram_mib, 0)
-        cmd = build_llama_args(pl, "serve", Path("/tmp/llama"))
-        self.assertIn("-fit", cmd)
-        self.assertEqual(cmd[cmd.index("-fit") + 1], "on")
-
-    def test_mla_kv_smaller_than_gqa_and_long_ctx(self):
-        hw = _make_hw(64.0)
-        gqa = _make_model(arch="qwen3moe", is_mla=False, n_head_kv=8, head_k=128, head_v=128, n_kv_layers=60)
-        mla = _make_model(arch="deepseek2", is_mla=True, kv_lora_rank=512, qk_rope_head_dim=64, n_kv_layers=60)
-        pl_gqa = build_plan(hw, gqa)
-        pl_mla = build_plan(hw, mla)
-        self.assertGreaterEqual(pl_mla.ctx_size, pl_gqa.ctx_size)
-        self.assertEqual(pl_mla.ctx_size, 262144)
-
-    def test_vlm_mmproj_and_ssd_prompt_cache_flags(self):
-        hw = _make_hw(24.0)
-        vlm = _make_model(
-            arch="qwen3vlmoe",
-            role="vision",
-            mmproj_path=Path("/tmp/mmproj-f16.gguf"),
-            mmproj_bytes=900 * MIB,
-        )
+class TestGGUFInspector(unittest.TestCase):
+    def test_incomplete_sharded_gguf_raises(self):
         with tempfile.TemporaryDirectory() as td:
-            pl = build_plan(hw, vlm)
+            p1 = Path(td) / "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+            _write_minimal_gguf(p1)
+            with self.assertRaises(FileNotFoundError):
+                discover_shards(p1)
+
+    def test_complete_shards_discovered_in_order(self):
+        with tempfile.TemporaryDirectory() as td:
+            p1 = Path(td) / "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+            p2 = Path(td) / "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
+            _write_minimal_gguf(p1)
+            _write_minimal_gguf(p2)
+            self.assertEqual(discover_shards(p1), [p1, p2])
+
+    def test_auxiliary_gguf_filter(self):
+        self.assertTrue(is_auxiliary_gguf("MTP/mtp-Qwen4-35B-A3B-Q6_K.gguf"))
+        self.assertTrue(is_auxiliary_gguf("MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf"))
+        self.assertFalse(is_auxiliary_gguf("UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
+
+    def test_cli_preserves_hf_snapshot_symlink_filenames(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            blobs = root / "blobs"
+            snap = root / "snapshots/abc"
+            blobs.mkdir(parents=True)
+            snap.mkdir(parents=True)
+            b1 = blobs / "sha256-aaa"
+            b2 = blobs / "sha256-bbb"
+            _write_minimal_gguf(b1)
+            _write_minimal_gguf(b2)
+            s1 = snap / "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+            s2 = snap / "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
+            s1.symlink_to(b1)
+            s2.symlink_to(b2)
+            args = build_parser().parse_args(["plan", str(s1)])
+            pl = cli._make_plan(args)
+            self.assertEqual(len(pl.model.shards), 2)
+            self.assertEqual(pl.model.primary_path.name, s1.name)
+
+
+class TestQwen4Planner(unittest.TestCase):
+    def test_qwen4_across_ram_tiers(self):
+        qwen4 = _make_qwen4()
+
+        pl16 = build_plan(_make_hw(16.0), qwen4, profile="balanced")
+        self.assertTrue(pl16.fits_budget)
+        self.assertTrue(pl16.use_cmoe)
+        self.assertEqual(pl16.ctx_size, 65536)
+        self.assertFalse(pl16.use_mtp)
+        self.assertEqual(len(pl16.pinned_layers), 5)
+        self.assertEqual(pl16.moe_cache_mib, 3648)
+
+        pl24 = build_plan(_make_hw(24.0), qwen4, profile="balanced")
+        self.assertTrue(pl24.fits_budget)
+        self.assertTrue(pl24.use_cmoe)
+        self.assertEqual(pl24.ctx_size, 262144)
+        self.assertTrue(pl24.use_mtp)
+        self.assertEqual(len(pl24.pinned_layers), 8)
+        self.assertEqual(pl24.moe_cache_mib, 5888)
+        self.assertEqual(pl24.min_moe_cache_mib, 3584)
+        self.assertGreater(pl24.est_decode_tps, 25.0)
+        # No experimental warning for qwen4exp
+        self.assertFalse(any("Experimental:" in n for n in pl24.notes))
+
+        pl32 = build_plan(_make_hw(32.0), qwen4, profile="balanced")
+        self.assertTrue(pl32.fits_budget)
+        self.assertTrue(pl32.use_cmoe)
+        self.assertEqual(pl32.ctx_size, 262144)
+        self.assertEqual(len(pl32.pinned_layers), 12)
+        self.assertGreaterEqual(pl32.ideal_moe_cache_mib, 9000)
+        # Pure model physics floor (3136 MiB for 28 unpinned layers), NOT inflated by 60% of static
+        self.assertEqual(pl32.min_moe_cache_mib, 3136)
+        self.assertLess(pl32.min_moe_cache_mib, pl24.min_moe_cache_mib)
+
+        for ram in (36.0, 48.0, 64.0, 128.0):
+            pl = build_plan(_make_hw(ram), qwen4, profile="balanced")
+            self.assertTrue(pl.fits_budget)
+            self.assertFalse(pl.use_cmoe)
+            self.assertFalse(pl.use_fit_on)
+            self.assertEqual(pl.ctx_size, 262144)
+            self.assertGreater(pl.est_decode_tps, 40.0)
+
+    def test_soft_convergence_warns_but_allows_non_qwen4_gguf(self):
+        other = _make_qwen4(
+            arch="qwen3moe",
+            name="OtherMoE",
+            engram_bytes=0,
+            n_layers=32,
+            n_kv_layers=32,
+            n_ssm_layers=0,
+            n_experts=128,
+            moe_layer_bytes={i: 512 * MIB for i in range(32)},
+        )
+        pl = build_plan(_make_hw(24.0), other, profile="balanced")
+        self.assertTrue(pl.fits_budget)
+        self.assertTrue(any("Experimental:" in n and "qwen3moe" in n for n in pl.notes))
+
+    def test_fused_gate_up_pin_regex_and_default_qwen4_alias(self):
+        qwen4 = _make_qwen4(has_fused_gate_up=True)
+        pl = build_plan(_make_hw(24.0), qwen4, pin_layers_arg="1,5,9")
+        self.assertTrue(pl.use_cmoe)
+        self.assertIn(r"ffn_(gate|up|down|gate_up)_exps\.weight=MTL0", pl.ot_spec)
+        with tempfile.TemporaryDirectory() as td:
             cmd = build_llama_args(
                 pl, "serve", Path("/tmp/llama"),
                 slot_dir=Path(td) / "slots",
                 prompt_cache_dir=Path(td) / "pc",
             )
-            self.assertIn("--mmproj", cmd)
-            self.assertIn("-cram", cmd)
-            self.assertLessEqual(pl.cache_ram_mib, 512)
+            self.assertEqual(cmd[cmd.index("--alias") + 1], "qwen4-35b-a3b")
             self.assertIn("--cache-ssd-dir", cmd)
             self.assertIn("--metrics", cmd)
 
-    def test_pressure_drops_cram_to_zero(self):
-        hw = _make_hw(24.0, pressure=2)
-        m = _make_model()
-        pl = build_plan(hw, m)
-        self.assertEqual(pl.cache_ram_mib, 0)
-        self.assertGreater(pl.cache_ssd_mib, 0)
+    def test_single_model_budget_blocks_1m_context_on_16g_and_24g_eco(self):
+        qwen4 = _make_qwen4(ctx_train=1048576)
+        pl16_64k = build_plan(_make_hw(16.0), qwen4, profile="balanced", ctx_arg="65536")
+        self.assertTrue(pl16_64k.fits_budget)
+
+        pl16_1m = build_plan(_make_hw(16.0), qwen4, profile="balanced", ctx_arg="1048576")
+        self.assertFalse(pl16_1m.fits_budget)
+        self.assertFalse(check_plan_budget(pl16_1m)[0])
+
+        pl24_eco_1m = build_plan(_make_hw(24.0), qwen4, profile="eco", ctx_arg="1048576")
+        self.assertFalse(pl24_eco_1m.fits_budget)
+        self.assertFalse(check_plan_budget(pl24_eco_1m)[0])
+
+    def test_host_aware_cold_start_tightens_with_basic_floor_and_os_reserve(self):
+        qwen4 = _make_qwen4()
+        pl_clean = build_plan(_make_hw(24.0, available_ram_gib=19.0), qwen4)
+        self.assertEqual(pl_clean.moe_cache_mib, 5888)
+        self.assertEqual(pl_clean.min_moe_cache_mib, 3584)
+        self.assertTrue(pl_clean.fits_budget)
+
+        # Moderate RAM pressure: tightens cleanly above Basic floor and still fits
+        pl_mid = build_plan(_make_hw(24.0, available_ram_gib=12.0), qwen4)
+        self.assertEqual(pl_mid.cache_ram_mib, 0)
+        self.assertLess(pl_mid.moe_cache_mib, pl_clean.moe_cache_mib)
+        self.assertGreaterEqual(pl_mid.moe_cache_mib, pl_clean.min_moe_cache_mib)
+        self.assertTrue(pl_mid.fits_budget)
+        self.assertTrue(pl_mid.host_tightened)
+
+        # Severe RAM pressure: stops at Basic floor and refuses to protect OS reserve
+        pl_tight = build_plan(_make_hw(24.0, available_ram_gib=7.5), qwen4)
+        self.assertEqual(pl_tight.cache_ram_mib, 0)
+        self.assertEqual(pl_tight.moe_cache_mib, pl_clean.min_moe_cache_mib)
+        self.assertFalse(pl_tight.fits_budget)
+        self.assertIn("reserved for macOS", pl_tight.budget_error)
+
+    def test_pressure_drops_cram_and_never_increases_auto_batch(self):
+        qwen4 = _make_qwen4()
+        normal = build_plan(_make_hw(24.0, pressure=1), qwen4)
+        pressure = build_plan(_make_hw(24.0, pressure=2), qwen4)
+        self.assertEqual(pressure.cache_ram_mib, 0)
+        self.assertGreater(pressure.cache_ssd_mib, 0)
+        self.assertLessEqual(pressure.n_batch, normal.n_batch)
+        self.assertEqual(build_plan(_make_hw(24.0, pressure=2), qwen4, batch_override=24576).n_batch, 24576)
+
+    def test_legacy_biased_pin_file_rejected_on_load(self):
+        qwen4 = _make_qwen4()
+        with tempfile.TemporaryDirectory() as td:
+            pdir = Path(td)
+            bad_pin = pdir / f"{qwen4.fingerprint}.json"
+            bad_pin.write_text(json.dumps({
+                "source": "online-auto-learn",
+                "tokens_observed": 256,
+                "ranked_layers": list(range(32)),  # only 32/40 layers (< 90%)
+            }), encoding="utf-8")
+            layers, src = _load_calibrated_pins(qwen4, pins_dir=pdir)
+            self.assertEqual(src, "builtin-qwen4-entropy")
+            self.assertEqual(layers, BUILTIN_QWEN4_40L_PINS)
 
 
 class TestAutoQuant(unittest.TestCase):
-    def test_auto_quant_across_ram_tiers(self):
-        tree = [
-            {"type": "file", "path": "Model-Q8_0-00001-of-00002.gguf", "size": 20 * GIB},
-            {"type": "file", "path": "Model-Q8_0-00002-of-00002.gguf", "size": 16 * GIB},
-            {"type": "file", "path": "Model-Q4_K_M.gguf", "size": 19 * GIB},
-            {"type": "file", "path": "Model-UD-IQ4_XS.gguf", "size": 17 * GIB},
-            {"type": "file", "path": "Model-IQ3_XXS.gguf", "size": 13 * GIB},
-            {"type": "file", "path": "mmproj-F16.gguf", "size": 1 * GIB},
-        ]
-        variants, mmprojs = group_repo_ggufs(tree)
-        self.assertEqual(len(mmprojs), 1)
-        q16 = select_best_quant(variants, _make_hw(16.0), "org/Qwen3-30B-A3B-GGUF")
-        q24 = select_best_quant(variants, _make_hw(24.0), "org/Qwen3-30B-A3B-GGUF")
-        q64 = select_best_quant(variants, _make_hw(64.0), "org/Qwen3-30B-A3B-GGUF")
-        assert q16 and q24 and q64
-        self.assertIn(q16.quant, ("Q4_K_M", "UD-IQ4_XS", "IQ3_XXS"))
-        self.assertEqual(q24.quant, "Q4_K_M")
-        self.assertEqual(q64.quant, "Q8_0")
+    def test_qwen4_default_aliases_and_pareto_selection(self):
+        self.assertEqual(resolve_repo_and_quant("qwen4-35b"), (DEFAULT_QWEN4_REPO, None))
+        self.assertEqual(resolve_repo_and_quant("qwen4:UD-Q4_K_XL"), (DEFAULT_QWEN4_REPO, "UD-Q4_K_XL"))
+        self.assertEqual(set(MODEL_ALIASES.keys()), {"qwen4-35b", "qwen4"})
 
-    def test_p0_excludes_mtp_and_dflash_draft_heads(self):
-        """P0 #1: Real Qwen4 HF repo layout with 1.68 GiB MTP Q6_K head must never beat main model."""
         tree = [
             {"type": "file", "path": "MTP/dflash-Qwen4-35B-A3B-Q4_K_M.gguf", "size": int(0.22 * GIB)},
             {"type": "file", "path": "MTP/mtp-Qwen4-35B-A3B-BF16.gguf", "size": int(3.51 * GIB)},
             {"type": "file", "path": "MTP/mtp-Qwen4-35B-A3B-Q6_K.gguf", "size": int(1.68 * GIB)},
-            {"type": "file", "path": "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf", "size": int(1.87 * GIB)},
+            {"type": "file", "path": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf", "size": int(16.03 * GIB)},
+            {"type": "file", "path": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf", "size": int(10.73 * GIB)},
             {"type": "file", "path": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", "size": int(19.11 * GIB)},
             {"type": "file", "path": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf", "size": int(10.73 * GIB)},
             {"type": "file", "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", "size": int(23.02 * GIB)},
@@ -242,494 +330,55 @@ class TestAutoQuant(unittest.TestCase):
             for rpath, _ in v.files:
                 self.assertNotIn("MTP/", rpath)
                 self.assertNotIn("dflash", rpath.lower())
-        q24 = select_best_quant(variants, _make_hw(24.0), "unsloth/Qwen4-35B-A3B-GGUF")
-        assert q24 is not None
-        self.assertEqual(q24.quant, "UD-Q4_K_XL")
-        self.assertEqual(len(q24.files), 2)
-        self.assertGreater(q24.total_bytes, 25 * GIB)
 
+        # Strictly monotonic across all Mac RAM tiers (16–128 GB): always defaults to UD-IQ4_XS (29.84 GiB)
+        for ram in (16.0, 18.0, 24.0, 32.0, 36.0, 48.0, 64.0, 128.0):
+            chosen = select_best_quant(variants, _make_hw(ram), DEFAULT_QWEN4_REPO)
+            assert chosen is not None
+            self.assertEqual(chosen.quant, "UD-IQ4_XS", f"Unexpected quant on {ram} GB")
+            self.assertEqual(len(chosen.files), 2)
+
+        # Explicit user overrides still work verbatim
+        self.assertEqual(select_best_quant(variants, _make_hw(16.0), DEFAULT_QWEN4_REPO, "UD-IQ3_XXS").quant, "UD-IQ3_XXS")
+        self.assertEqual(select_best_quant(variants, _make_hw(24.0), DEFAULT_QWEN4_REPO, "UD-Q4_K_XL").quant, "UD-Q4_K_XL")
+        self.assertEqual(select_best_quant(variants, _make_hw(64.0), DEFAULT_QWEN4_REPO, "Q8_0").quant, "Q8_0")
+
+    def test_shard_grouping_edge_cases(self):
+        unrelated = [
+            {"path": "same/left-Q4_K_M-00001-of-00002.gguf", "type": "file", "size": 500},
+            {"path": "same/right-Q4_K_M-00002-of-00002.gguf", "type": "file", "size": 500},
+        ]
+        self.assertEqual(group_repo_ggufs(unrelated)[0], [])
+
+        mixed = [
+            {"type": "file", "size": 100, "path": "same/a-Q4_K_M-00001-of-00002.gguf"},
+            {"type": "file", "size": 100, "path": "same/a-Q4_K_M-00002-of-00002.gguf"},
+            {"type": "file", "size": 100, "path": "same/a-Q4_K_M-00001-of-00003.gguf"},
+            {"type": "file", "size": 100, "path": "same/b-Q4_K_M.gguf"},
+        ]
+        variants, _ = group_repo_ggufs(mixed)
+        self.assertEqual(sorted(v.total_bytes for v in variants), [100, 200])
+
+    def test_soft_convergence_notice_on_non_qwen4_pull(self):
+        tree = [{"type": "file", "path": "Other-IQ4_XS.gguf", "size": 10 * GIB}]
+        buf = io.StringIO()
+        with mock.patch("macflash_pkg.pull.fetch_repo_tree", return_value=tree), \
+             contextlib.redirect_stdout(buf):
+            pull_model("org/Other-Model-GGUF", _make_hw(24.0), dry_run=True)
+        out = buf.getvalue()
+        self.assertIn("experimental mode", out)
+        self.assertIn("IQ4_XS", out)
+
+    def test_resumable_download_handles_range_200_and_206(self):
+        full_data = b"0123456789ABCDEF"
 
-class TestMemoryAdmissionPool(unittest.TestCase):
-    def test_p0_rejects_second_heavy_model_when_budget_exceeded(self):
-        """P0 #2: Budget 16.32 GiB vs projected 18.62 GiB with pinned/busy first model must REJECT."""
-        hw = _make_hw(24.0)  # budget = 24 * 0.68 = 16.32 GiB
-        backend = _FakeBackend()
-        pool = EnginePool(backend, budget_ratio=0.68, admission_wait_s=0.05)
-
-        rec1 = ModelRecord(id="heavy-a", info=_make_model(name="HeavyA"), source="managed", pinned=True, managed=True)
-        rec2 = ModelRecord(id="heavy-b", info=_make_model(name="HeavyB"), source="managed", pinned=False, managed=True)
-
-        def plan_factory(rec: ModelRecord):
-            pl = build_plan(hw, rec.info)
-            pl.est_phys_gib = 9.31
-            pl.tier = "heavy"
-            return hw, pl
-
-        async def run():
-            await pool.preload(rec1, plan_factory)
-            self.assertEqual(backend.started, ["heavy-a"])
-            with self.assertRaises(MemoryAdmissionError) as ctx:
-                async with pool.acquire(rec2, plan_factory, wait_timeout_s=0.05):
-                    pass
-            self.assertEqual(backend.started, ["heavy-a"])  # heavy-b was NEVER spawned!
-            self.assertGreater(ctx.exception.details["projected_gib"], ctx.exception.details["budget_gib"])
-
-        asyncio.run(run())
-
-    def test_p0_evicts_idle_unpinned_and_protects_in_flight_lease(self):
-        """P0 #2: Busy unpinned worker blocks eviction until its lease finishes, then cleanly yields."""
-        hw = _make_hw(24.0)
-        backend = _FakeBackend()
-        pool = EnginePool(backend, budget_ratio=0.68, admission_wait_s=2.0)
-
-        rec1 = ModelRecord(id="heavy-a", info=_make_model(name="HeavyA"), source="managed", pinned=False, managed=True)
-        rec2 = ModelRecord(id="heavy-b", info=_make_model(name="HeavyB"), source="managed", pinned=False, managed=True)
-
-        def plan_factory(rec: ModelRecord):
-            pl = build_plan(hw, rec.info)
-            pl.est_phys_gib = 9.31
-            pl.tier = "heavy"
-            return hw, pl
-
-        async def run():
-            events: list[str] = []
-
-            async def hold_a():
-                async with pool.acquire(rec1, plan_factory):
-                    events.append("a-acquired")
-                    await asyncio.sleep(0.12)
-                    events.append("a-releasing")
-
-            async def request_b():
-                await asyncio.sleep(0.03)
-                async with pool.acquire(rec2, plan_factory):
-                    events.append("b-acquired")
-
-            await asyncio.gather(hold_a(), request_b())
-            self.assertEqual(events, ["a-acquired", "a-releasing", "b-acquired"])
-            self.assertIn("heavy-a", backend.stopped)
-            self.assertEqual(list(pool.workers.keys()), ["heavy-b"])
-
-        asyncio.run(run())
-
-
-class TestDeletionBoundaries(unittest.TestCase):
-    def test_p0_rm_refuses_custom_dir_and_preserves_shared_mmproj(self):
-        """P0 #4: Custom-dir models are read-only; shared mmproj is preserved until last referencing model is removed."""
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            managed_root = root / "managed_models"
-            custom_root = root / "custom_models"
-
-            # Unmanaged custom-dir model
-            custom_model = custom_root / "custom-chat.gguf"
-            _write_minimal_gguf(custom_model, b"custom")
-
-            # Two managed models sharing one mmproj-F16.gguf
-            vlm_dir = managed_root / "vlm-pack"
-            m1 = vlm_dir / "vlm-q4.gguf"
-            m2 = vlm_dir / "vlm-q6.gguf"
-            mmproj = vlm_dir / "mmproj-F16.gguf"
-            _write_minimal_gguf(m1, b"m1")
-            _write_minimal_gguf(m2, b"m2")
-            _write_minimal_gguf(mmproj, b"mm")
-
-            cfg = {"model_dirs": [str(managed_root), str(custom_root)], "models": {}}
-
-            # 1. Custom directory model MUST NOT be deleted
-            ok_custom, msg_custom = remove_managed_model(
-                "custom-chat", cfg=cfg, managed_root=managed_root, include_external=False
-            )
-            self.assertFalse(ok_custom)
-            self.assertIn("unmanaged", msg_custom.lower())
-            self.assertTrue(custom_model.exists())
-
-            # 2. Deleting vlm-q4 MUST preserve shared mmproj-F16.gguf
-            ok_m1, msg_m1 = remove_managed_model(
-                "vlm-q4", cfg=cfg, managed_root=managed_root, include_external=False
-            )
-            self.assertTrue(ok_m1)
-            self.assertFalse(m1.exists())
-            self.assertTrue(m2.exists())
-            self.assertTrue(mmproj.exists())
-            self.assertIn("kept shared mmproj", msg_m1)
-
-            # 3. Deleting vlm-q6 (last user) removes both vlm-q6 and unreferenced mmproj
-            ok_m2, _ = remove_managed_model(
-                "vlm-q6", cfg=cfg, managed_root=managed_root, include_external=False
-            )
-            self.assertTrue(ok_m2)
-            self.assertFalse(m2.exists())
-            self.assertFalse(mmproj.exists())
-
-
-class TestCapabilityRouter(unittest.TestCase):
-    def test_p1_unknown_model_404_and_capability_validation(self):
-        """P1 #5: Unknown explicit model raises ModelNotFoundError (404); wrong capability raises 400."""
-        chat_rec = ModelRecord(id="qwen4-chat", info=_make_model(role="chat"), source="managed")
-        emb_rec = ModelRecord(id="bge-m3", info=_make_model(role="embedding", moe_layer_bytes={}), source="managed")
-        records = {"qwen4-chat": chat_rec, "bge-m3": emb_rec}
-
-        # Unknown model MUST NOT fall back to qwen4-chat
-        with self.assertRaises(ModelNotFoundError):
-            route_model(records, {}, "/v1/chat/completions", "does-not-exist-99b")
-
-        # Default chat route picks chat model
-        self.assertEqual(route_model(records, {}, "/v1/chat/completions", "default").id, "qwen4-chat")
-        self.assertEqual(route_model(records, {}, "/v1/chat/completions", "").id, "qwen4-chat")
-
-        # Requesting chat model on /v1/embeddings -> CapabilityMismatchError (400)
-        with self.assertRaises(CapabilityMismatchError):
-            route_model(records, {}, "/v1/embeddings", "qwen4-chat")
-
-        # Requesting /v1/rerank default when no rerank model installed -> ModelNotFoundError (404), NOT chat model!
-        with self.assertRaises(ModelNotFoundError):
-            route_model(records, {}, "/v1/rerank", "default")
-
-
-class TestMetricsAndHarvester(unittest.TestCase):
-    def test_parse_and_harvest_online_pins(self):
-        """Unbiased full-layer observation harvests correctly once min_tokens & coverage thresholds are met."""
-        m = _make_model(n_layers=2, moe_layer_bytes={0: 10 * GIB, 5: 10 * GIB}, total_disk_bytes=22 * GIB)
-        text = """
-# HELP llamacpp:tokens_predicted_total test
-llamacpp:tokens_predicted_total 600
-macflash_moe_hits_small_total 900
-macflash_moe_misses_small_total 100
-macflash_moe_layer_hits_total{layer="0"} 90
-macflash_moe_layer_hits_total{layer="5"} 50
-macflash_moe_layer_misses_total{layer="0"} 10
-macflash_moe_layer_misses_total{layer="5"} 50
-"""
-        scalars, lh, lm = parse_prometheus_metrics(text)
-        self.assertEqual(scalars["llamacpp:tokens_predicted_total"], 600.0)
-        self.assertEqual(lm[5], 50)
-        rec = ModelRecord(id="test-moe", info=m, source="managed")
-        pl_unpinned = build_plan(_make_hw(24.0), m)
-        self.assertTrue(pl_unpinned.use_cmoe)
-        self.assertEqual(pl_unpinned.pinned_layers, [])
-        self.assertEqual(pl_unpinned.pin_source, "none")
-        with tempfile.TemporaryDirectory() as td:
-            # Too few tokens -> skip
-            self.assertIsNone(
-                harvest_online_pins(rec, {"llamacpp:tokens_predicted_total": 100}, lh, lm, plan=pl_unpinned, pins_dir=Path(td))
-            )
-            # Enough tokens + 100% layer coverage + unpinned run -> writes ranked [5, 0]
-            saved = harvest_online_pins(rec, scalars, lh, lm, plan=pl_unpinned, pins_dir=Path(td))
-            assert saved is not None and saved.exists()
-            data = json.loads(saved.read_text(encoding="utf-8"))
-            self.assertEqual(data["ranked_layers"], [5, 0])
-            self.assertEqual(data["source"], "online-auto-learn")
-
-    def test_p1_refuses_biased_harvest_from_partially_pinned_model(self):
-        """P1 #6: Already-pinned 40L Qwen4 reporting only unpinned layers MUST NOT write biased pin file."""
-        qwen4 = _make_model(
-            arch="qwen4exp",
-            n_layers=40,
-            n_kv_layers=10,
-            n_ssm_layers=30,
-            non_moe_gpu_bytes=1200 * MIB,
-            moe_layer_bytes={i: 416 * MIB for i in range(40)},
-            total_disk_bytes=30 * GIB,
-        )
-        rec = ModelRecord(id="qwen4", info=qwen4, source="managed")
-        pl_pinned = build_plan(_make_hw(24.0), qwen4)
-        self.assertGreaterEqual(len(pl_pinned.pinned_layers), 8)
-
-        # Simulate /metrics emitting only the 32 unpinned layers
-        unpinned = [i for i in range(40) if i not in pl_pinned.pinned_layers]
-        lh = {il: 900 for il in unpinned}
-        lm = {il: 100 + il for il in unpinned}
-        scalars = {"llamacpp:tokens_predicted_total": 2000.0}
-
-        with tempfile.TemporaryDirectory() as td:
-            # With plan passed -> refused because plan has pinned layers
-            self.assertIsNone(harvest_online_pins(rec, scalars, lh, lm, plan=pl_pinned, pins_dir=Path(td)))
-            # Even without plan passed -> refused because coverage is 32/40 (80% < 90%)!
-            self.assertIsNone(harvest_online_pins(rec, scalars, lh, lm, pins_dir=Path(td)))
-
-
-class TestCacheCompatibility(unittest.TestCase):
-    def test_p1_cache_namespace_isolates_mtp_ctx_and_model_version(self):
-        """P1 #7: Toggling MTP, changing ctx, or replacing model file produces distinct cache namespaces."""
-        hw = _make_hw(24.0)
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "model.gguf"
-            _write_minimal_gguf(p, b"version-1-bytes")
-            info_v1 = inspect_gguf(p)
-            info_v1.has_mtp = True
-            info_v1.ctx_train = 262144
-
-            pl_mtp_on = build_plan(hw, info_v1, mtp_arg="on", ctx_arg="32768")
-            pl_mtp_off = build_plan(hw, info_v1, mtp_arg="off", ctx_arg="32768")
-            pl_ctx_64k = build_plan(hw, info_v1, mtp_arg="on", ctx_arg="65536")
-
-            ns_mtp_on = prompt_cache_namespace(pl_mtp_on)
-            ns_mtp_off = prompt_cache_namespace(pl_mtp_off)
-            ns_ctx_64k = prompt_cache_namespace(pl_ctx_64k)
-
-            self.assertNotEqual(ns_mtp_on, ns_mtp_off)
-            self.assertNotEqual(ns_mtp_on, ns_ctx_64k)
-
-            # Replace model file with updated version
-            _write_minimal_gguf(p, b"version-2-different-weights-payload")
-            info_v2 = inspect_gguf(p)
-            info_v2.has_mtp = True
-            info_v2.ctx_train = 262144
-            pl_v2 = build_plan(hw, info_v2, mtp_arg="on", ctx_arg="32768")
-            self.assertNotEqual(ns_mtp_on, prompt_cache_namespace(pl_v2))
-
-
-class TestCliAndDocsConsistency(unittest.TestCase):
-    def test_p2_serve_default_port_is_8000_and_readme_matches(self):
-        """P2 #8: `serve` and `up` default to port 8000 and README docs have no stale 127.0.0.1:8080."""
-        parser = build_parser()
-        args_serve = parser.parse_args(["serve", "/tmp/x.gguf"])
-        args_up = parser.parse_args(["up"])
-        self.assertEqual(args_serve.port, 8000)
-        self.assertEqual(args_up.port, 8000)
-        repo_root = Path(__file__).resolve().parent.parent
-        for doc in ("README.md", "README.zh-CN.md"):
-            txt = (repo_root / doc).read_text(encoding="utf-8")
-            self.assertNotIn("127.0.0.1:8080", txt, f"Stale port 8080 found in {doc}")
-
-
-class TestRegistryEmpty(unittest.TestCase):
-    def test_nonexistent_dir_safe(self):
-        recs = discover_models({"model_dirs": ["/tmp/definitely_missing_mf_dir"], "models": {}}, include_external=False)
-        self.assertEqual(recs, {})
-
-
-class TestAstraAuditRegressions(unittest.TestCase):
-    def _make_qwen4_model(self, *, ctx_train: int = 1048576) -> GGUFModelInfo:
-        return _make_model(
-            arch="qwen4exp",
-            name="Qwen4-35B-A3B",
-            n_layers=40,
-            n_experts=256,
-            n_expert_used=8,
-            ctx_train=ctx_train,
-            n_kv_layers=10,
-            n_ssm_layers=30,
-            has_mtp=True,
-            engram_bytes=11 * GIB,
-            non_moe_gpu_bytes=2048 * MIB,
-            moe_layer_bytes={i: 416 * MIB for i in range(40)},
-            total_disk_bytes=30 * GIB,
-        )
-
-    def test_p0_single_model_budget_blocks_1m_context_on_16g_and_24g_eco(self):
-        """P0 #1: 16G 64K fits; 16G 1M and 24G Eco 1M exceed target_metal_mib and are blocked."""
-        qwen4 = self._make_qwen4_model()
-        hw16 = _make_hw(16.0)
-        hw24 = _make_hw(24.0)
-
-        pl_16_64k = build_plan(hw16, qwen4, profile="balanced", ctx_arg="65536")
-        self.assertTrue(pl_16_64k.fits_budget)
-        self.assertLessEqual(pl_16_64k.est_metal_total_mib, pl_16_64k.target_metal_mib)
-
-        pl_16_1m = build_plan(hw16, qwen4, profile="balanced", ctx_arg="1048576")
-        self.assertFalse(pl_16_1m.fits_budget)
-        self.assertTrue(pl_16_1m.budget_error)
-
-        pl_24_eco_1m = build_plan(hw24, qwen4, profile="eco", ctx_arg="1048576")
-        self.assertFalse(pl_24_eco_1m.fits_budget)
-        self.assertTrue(pl_24_eco_1m.budget_error)
-
-        backend = _FakeBackend()
-        pool = EnginePool(backend, budget_ratio=0.68, admission_wait_s=0.05)
-        rec = ModelRecord(id="qwen4", info=qwen4, source="managed", managed=True)
-
-        async def run():
-            with self.assertRaises(MemoryAdmissionError) as ctx1:
-                async with pool.acquire(rec, lambda r: (hw16, pl_16_1m)):
-                    pass
-            self.assertEqual(ctx1.exception.details.get("reason"), "single_model_over_budget")
-            with self.assertRaises(MemoryAdmissionError) as ctx2:
-                async with pool.acquire(rec, lambda r: (hw24, pl_24_eco_1m)):
-                    pass
-            self.assertEqual(ctx2.exception.details.get("reason"), "single_model_over_budget")
-            self.assertEqual(backend.started, [])
-
-        asyncio.run(run())
-
-    def test_p0_rescan_syncs_pin_state_and_prevents_eviction(self):
-        """P0 #2a: Load A -> Rescan (new ModelRecord) -> Pin A -> pressure sweep MUST keep A resident."""
-        hw = _make_hw(24.0)
-        backend = _FakeBackend()
-        pool = EnginePool(backend, budget_ratio=0.68)
-
-        info_a = _make_model(name="ModelA", content_fingerprint="fp-a-v1")
-        rec_old = ModelRecord(id="model-a", info=info_a, source="managed", pinned=False, managed=True)
-        rec_new = ModelRecord(id="model-a", info=info_a, source="managed", pinned=False, managed=True)
-
-        def plan_factory(r: ModelRecord):
-            pl = build_plan(hw, r.info)
-            pl.est_phys_gib = 8.0
-            pl.est_metal_total_mib = min(pl.est_metal_total_mib, pl.target_metal_mib)
-            pl.fits_budget = True
-            return hw, pl
-
-        async def run():
-            await pool.preload(rec_old, plan_factory)
-            # Simulate rescan replacing records dict, then user clicking Pin A
-            pool.sync_records({"model-a": rec_new})
-            rec_new.pinned = True
-            pool.sync_record(rec_new)
-            evicted = await pool.sweep_idle(pressure=2, heavy_ttl_s=900, light_ttl_s=1800)
-            self.assertEqual(evicted, [])
-            self.assertIn("model-a", pool.workers)
-
-        asyncio.run(run())
-
-    def test_p0_weight_replacement_invalidates_stale_worker(self):
-        """P0 #2b: Replacing weights on disk invalidates old worker and reloads v2 cleanly."""
-        hw = _make_hw(24.0)
-        backend = _FakeBackend()
-        pool = EnginePool(backend, budget_ratio=0.68)
-
-        rec_v1 = ModelRecord(id="model-a", info=_make_model(content_fingerprint="fp-v1"), source="managed", managed=True)
-        rec_v2 = ModelRecord(id="model-a", info=_make_model(content_fingerprint="fp-v2"), source="managed", managed=True)
-
-        def plan_factory(r: ModelRecord):
-            pl = build_plan(hw, r.info)
-            pl.est_phys_gib = 8.0
-            pl.est_metal_total_mib = min(pl.est_metal_total_mib, pl.target_metal_mib)
-            pl.fits_budget = True
-            return hw, pl
-
-        async def run():
-            await pool.preload(rec_v1, plan_factory)
-            self.assertEqual(pool.workers["model-a"].loaded_content_fingerprint, "fp-v1")
-            pool.sync_records({"model-a": rec_v2})
-            async with pool.acquire(rec_v2, plan_factory) as h:
-                self.assertEqual(h.loaded_content_fingerprint, "fp-v2")
-            self.assertEqual(backend.started, ["model-a", "model-a"])
-            self.assertEqual(backend.stopped, ["model-a"])
-
-        asyncio.run(run())
-
-    def test_p1_lock_free_concurrent_serving_single_flight_and_cancel_cleanup(self):
-        """P1 #3: Slow cold load does not block loaded embedding model; single-flight dedups; cancel cleans up."""
-        hw = _make_hw(24.0)
-
-        class _SlowBackend(_FakeBackend):
-            def __init__(self):
-                super().__init__()
-                self.cancelled_starts: list[str] = []
-
-            async def start(self, record, plan, *, prompt_cache_dir, log_dir):
-                delay = 0.20 if plan.tier == "heavy" else 0.01
-                try:
-                    await asyncio.sleep(delay)
-                except asyncio.CancelledError:
-                    self.cancelled_starts.append(record.id)
-                    raise
-                return await super().start(record, plan, prompt_cache_dir=prompt_cache_dir, log_dir=log_dir)
-
-        backend = _SlowBackend()
-        pool = EnginePool(backend, budget_ratio=0.68)
-
-        emb_rec = ModelRecord(
-            id="bge-m3",
-            info=_make_model(role="embedding", moe_layer_bytes={}, non_moe_gpu_bytes=512 * MIB, total_disk_bytes=512 * MIB),
-            source="managed",
-            pinned=True,
-            managed=True,
-        )
-        heavy_rec = ModelRecord(id="heavy-a", info=_make_model(name="HeavyA"), source="managed", managed=True)
-        cancel_rec = ModelRecord(id="heavy-cancel", info=_make_model(name="HeavyCancel"), source="managed", managed=True)
-
-        def plan_factory(r: ModelRecord):
-            pl = build_plan(hw, r.info)
-            pl.est_phys_gib = 0.6 if r.info.role == "embedding" else 8.0
-            pl.tier = "light" if r.info.role == "embedding" else "heavy"
-            pl.est_metal_total_mib = min(pl.est_metal_total_mib, pl.target_metal_mib)
-            pl.fits_budget = True
-            return hw, pl
-
-        async def run():
-            # Preload embedding model
-            await pool.preload(emb_rec, plan_factory)
-
-            # Start heavy model cold load + concurrently hit already-loaded embedding model
-            emb_elapsed = 0.0
-
-            async def load_heavy_twice():
-                async def one():
-                    async with pool.acquire(heavy_rec, plan_factory) as h:
-                        return h.port
-                return await asyncio.gather(one(), one())
-
-            async def ping_emb():
-                nonlocal emb_elapsed
-                await asyncio.sleep(0.03)
-                t0 = time.monotonic()
-                async with pool.acquire(emb_rec, plan_factory) as h:
-                    self.assertEqual(h.record.id, "bge-m3")
-                emb_elapsed = time.monotonic() - t0
-
-            ports, _ = await asyncio.gather(load_heavy_twice(), ping_emb())
-            # 1. Loaded embedding model was NOT blocked by 200ms heavy cold load
-            self.assertLess(emb_elapsed, 0.08)
-            # 2. Single-flight: both heavy requests shared 1 start() call and same port
-            self.assertEqual(ports[0], ports[1])
-            self.assertEqual(backend.started.count("heavy-a"), 1)
-
-            # 3. Cancel sole waiter mid-start -> backend cancelled cleanly, 0 leaked reservations
-            await pool.unload("heavy-a")
-            t_cancel = asyncio.create_task(pool.preload(cancel_rec, plan_factory))
-            await asyncio.sleep(0.04)
-            t_cancel.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await t_cancel
-            self.assertEqual(backend.cancelled_starts, ["heavy-cancel"])
-            self.assertNotIn("heavy-cancel", pool.workers)
-            self.assertAlmostEqual(pool.active_reserved_gib(), 0.6, places=1)
-
-        asyncio.run(run())
-
-    def test_p1_legacy_biased_pin_file_rejected_on_load(self):
-        """P1 #4: Legacy 256-token 32/40-layer pin file is ignored and falls back to builtin Qwen4 pins."""
-        qwen4 = self._make_qwen4_model()
-        with tempfile.TemporaryDirectory() as td:
-            pins_dir = Path(td)
-            bad_pin = pins_dir / f"{qwen4.fingerprint}.json"
-            bad_pin.write_text(json.dumps({
-                "model": qwen4.primary_path.name,
-                "arch": "qwen4exp",
-                "fingerprint": qwen4.fingerprint,
-                "source": "online-auto-learn",
-                "tokens_observed": 256,
-                "ranked_layers": [i for i in range(40) if i not in BUILTIN_QWEN4_40L_PINS[:8]],
-            }), encoding="utf-8")
-            layers, src = _load_calibrated_pins(qwen4, pins_dir=pins_dir)
-            self.assertEqual(src, "builtin-qwen4-entropy")
-            self.assertEqual(layers[:8], BUILTIN_QWEN4_40L_PINS[:8])
-
-    def test_p1_incomplete_sharded_gguf_skipped_on_discovery(self):
-        """P1 #5a: Missing shard 2 raises FileNotFoundError and is NOT registered by discover_models."""
-        with tempfile.TemporaryDirectory() as td:
-            d = Path(td)
-            s1 = d / "Qwen4-Test-00001-of-00002.gguf"
-            _write_minimal_gguf(s1, b"shard1-only")
-            with self.assertRaises(FileNotFoundError):
-                discover_shards(s1)
-            recs = discover_models({"model_dirs": [str(d)], "models": {}}, include_external=False)
-            self.assertEqual(recs, {})
-
-    def test_p1_resumable_download_handles_range_200_and_206(self):
-        """P1 #5b: Server ignoring Range (HTTP 200) overwrites instead of appending; 206 validates Content-Range."""
         class _FakeResp:
-            def __init__(self, status: int, body: bytes, headers: dict[str, str] | None = None):
+            def __init__(self, status: int, body: bytes, headers: dict[str, str]):
                 self.status = status
                 self._buf = io.BytesIO(body)
-                self.headers = headers or {}
+                self.headers = headers
 
-            def getcode(self):
-                return self.status
-
-            def read(self, n: int = -1):
+            def read(self, n: int = -1) -> bytes:
                 return self._buf.read(n)
 
             def __enter__(self):
@@ -738,432 +387,417 @@ class TestAstraAuditRegressions(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-        full_payload = b"0123456789ABCDEF"
         with tempfile.TemporaryDirectory() as td:
             dest = Path(td) / "model.gguf"
-            part = dest.with_suffix(".gguf.part")
+            part = Path(td) / "model.gguf.part"
 
-            # Case 1: Server ignores Range and responds 200 OK with full payload -> must overwrite, not corrupt!
-            part.write_bytes(full_payload[:6])
-            with mock.patch("urllib.request.urlopen", return_value=_FakeResp(200, full_payload, {"Content-Length": str(len(full_payload))})):
-                download_file_resumable("https://example.invalid/model.gguf", dest, expected_size=len(full_payload))
-            self.assertEqual(dest.read_bytes(), full_payload)
+            # Case 1: Server ignores Range (HTTP 200) -> overwrites from byte 0
+            part.write_bytes(b"0123")
+            with mock.patch(
+                "urllib.request.urlopen",
+                return_value=_FakeResp(200, full_data, {"Content-Length": str(len(full_data))}),
+            ), contextlib.redirect_stdout(io.StringIO()):
+                download_file_resumable("https://example.invalid/m.gguf", dest, expected_size=len(full_data))
+            self.assertEqual(dest.read_bytes(), full_data)
 
-            # Case 2: Server honors Range with 206 + matching Content-Range -> appends tail cleanly
+            # Case 2: Valid HTTP 206 resumes cleanly
             dest.unlink()
-            part.write_bytes(full_payload[:6])
+            part.write_bytes(full_data[:6])
             with mock.patch(
                 "urllib.request.urlopen",
                 return_value=_FakeResp(
-                    206,
-                    full_payload[6:],
-                    {"Content-Range": f"bytes 6-{len(full_payload)-1}/{len(full_payload)}", "Content-Length": str(len(full_payload) - 6)},
+                    206, full_data[6:],
+                    {"Content-Range": f"bytes 6-{len(full_data)-1}/{len(full_data)}"},
                 ),
-            ):
-                download_file_resumable("https://example.invalid/model.gguf", dest, expected_size=len(full_payload))
-            self.assertEqual(dest.read_bytes(), full_payload)
+            ), contextlib.redirect_stdout(io.StringIO()):
+                download_file_resumable("https://example.invalid/m.gguf", dest, expected_size=len(full_data))
+            self.assertEqual(dest.read_bytes(), full_data)
 
-            # Case 3: Server returns 206 with mismatched Content-Range -> fails without producing corrupt file
+            # Case 3: Mismatched Content-Range raises
             dest.unlink()
-            part.write_bytes(full_payload[:6])
+            part.write_bytes(full_data[:6])
             with mock.patch(
                 "urllib.request.urlopen",
-                return_value=_FakeResp(206, full_payload[2:], {"Content-Range": f"bytes 2-{len(full_payload)-1}/{len(full_payload)}"}),
-            ):
-                with self.assertRaises(RuntimeError):
-                    download_file_resumable("https://example.invalid/model.gguf", dest, expected_size=len(full_payload))
-            self.assertFalse(dest.exists())
-
-    def test_p1_rm_disallows_fuzzy_substring_match(self):
-        """P1 #5c: `rm` refuses unique substring 'qwen' and only deletes on exact ID/alias/filename."""
-        with tempfile.TemporaryDirectory() as td:
-            managed_root = Path(td) / "managed"
-            model_file = managed_root / "qwen4-35b-a3b-ud-iq4_xs.gguf"
-            _write_minimal_gguf(model_file, b"qwen4")
-            cfg = {"model_dirs": [str(managed_root)], "models": {}}
-
-            # Substring 'qwen' MUST be rejected!
-            ok_sub, msg_sub = remove_managed_model("qwen", cfg=cfg, managed_root=managed_root, include_external=False)
-            self.assertFalse(ok_sub)
-            self.assertIn("exact model match not found", msg_sub.lower())
-            self.assertTrue(model_file.exists())
-
-            # Exact ID succeeds
-            ok_exact, _ = remove_managed_model("qwen4-35b-a3b-ud-iq4_xs", cfg=cfg, managed_root=managed_root, include_external=False)
-            self.assertTrue(ok_exact)
-            self.assertFalse(model_file.exists())
+                return_value=_FakeResp(206, full_data[2:], {"Content-Range": "bytes 2-15/16"}),
+            ), self.assertRaises(RuntimeError):
+                download_file_resumable("https://example.invalid/m.gguf", dest, expected_size=len(full_data))
 
 
-class TestDynamicMemoryAndAlgorithms(unittest.TestCase):
-    def test_parse_vm_stat_and_os_reserve_floors(self):
-        sample = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
-Pages free:                               100000.
-Pages active:                             400000.
-Pages inactive:                           200000.
-Pages speculative:                         50000.
-Pages purgeable:                           50000.
-"""
-        avail_b = parse_vm_stat_available_bytes(sample)
-        self.assertEqual(avail_b, 400000 * 16384)
-        self.assertEqual(compute_os_reserve_gib(16.0), 3.25)
-        self.assertEqual(compute_os_reserve_gib(24.0), 4.0)
-        self.assertEqual(compute_os_reserve_gib(64.0), 5.5)
-
-    def test_host_aware_planner_tightens_under_low_available_ram_with_hard_floor(self):
-        m = _make_model(
-            arch="qwen4exp",
-            n_layers=40,
-            n_kv_layers=10,
-            n_ssm_layers=30,
-            non_moe_gpu_bytes=2048 * MIB,
-            moe_layer_bytes={i: 416 * MIB for i in range(40)},
-            total_disk_bytes=30 * GIB,
-        )
-        hw_clean = _make_hw(24.0)
-        hw_clean.available_ram_gib = 19.0
-        pl_clean = build_plan(hw_clean, m)
-        self.assertGreaterEqual(pl_clean.moe_cache_mib, 5000)
-
-        hw_tight = _make_hw(24.0)
-        hw_tight.available_ram_gib = 7.5  # usable = 7.5 - 4.0 = 3.5 GiB < static est_phys
-        pl_tight = build_plan(hw_tight, m)
-        self.assertEqual(pl_tight.cache_ram_mib, 0)
-        self.assertLess(pl_tight.moe_cache_mib, pl_clean.moe_cache_mib)
-        self.assertGreaterEqual(pl_tight.moe_cache_mib, 1024)  # Model Hard Floor respected!
-
-    def test_aimd_controller_shrink_deadband_grow_and_hard_floors(self):
+class TestCacheCompatibility(unittest.TestCase):
+    def test_cache_namespace_isolates_mtp_ctx_and_model_version(self):
         hw = _make_hw(24.0)
-        hw.available_ram_gib = 18.0
-        backend = _FakeBackend()
-        pool = EnginePool(backend, budget_ratio=0.68)
-        ctrl = DynamicMemoryController(shrink_cooldown_s=5.0, grow_hysteresis_s=30.0, grow_margin_gib=2.5, grow_step_mib=1024)
+        m_v1 = _make_qwen4(content_fingerprint="fp-v1")
+        m_v2 = _make_qwen4(content_fingerprint="fp-v2")
+        p_mtp_on = build_plan(hw, m_v1, mtp_arg="on")
+        p_mtp_off = build_plan(hw, m_v1, mtp_arg="off")
+        p_ctx_32k = build_plan(hw, m_v1, ctx_arg="32768", mtp_arg="on")
+        p_v2 = build_plan(hw, m_v2, mtp_arg="on")
 
-        m = _make_model(
-            arch="qwen4exp",
-            n_layers=40,
-            n_kv_layers=10,
-            n_ssm_layers=30,
-            non_moe_gpu_bytes=2048 * MIB,
-            moe_layer_bytes={i: 416 * MIB for i in range(40)},
-            total_disk_bytes=30 * GIB,
+        ns = {
+            prompt_cache_namespace(p_mtp_on),
+            prompt_cache_namespace(p_mtp_off),
+            prompt_cache_namespace(p_ctx_32k),
+            prompt_cache_namespace(p_v2),
+        }
+        self.assertEqual(len(ns), 4)
+
+
+class TestElasticMemoryGuard(unittest.TestCase):
+    def test_aimd_shrink_backend_floor_latch_and_alignment_gap_cram_recovery(self):
+        hw_clean = _make_hw(24.0, available_ram_gib=19.0)
+        plan = build_plan(hw_clean, _make_qwen4(), profile="balanced")
+        self.assertEqual(plan.moe_cache_mib, 5888)
+        self.assertEqual(plan.min_moe_cache_mib, 3584)
+        self.assertEqual(plan.cache_ram_mib, 512)
+
+        calls: list[dict] = []
+
+        def fake_adjust(payload: dict) -> dict:
+            calls.append(dict(payload))
+            res = {"ok": True}
+            if "moe_cache_mib" in payload:
+                req = payload["moe_cache_mib"]
+                # Simulate real C++ slot alignment: 3584 -> 3668 floor, 5888 -> 5885 max!
+                if req <= 3668:
+                    res["moe_active_mib"] = 3668
+                elif req >= 5885:
+                    res["moe_active_mib"] = 5885
+                else:
+                    res["moe_active_mib"] = req
+                res["moe_max_mib"] = 5885
+            if "cache_ram_mib" in payload:
+                res["cache_ram_mib"] = payload["cache_ram_mib"]
+            return res
+
+        guard = ElasticMemoryGuard(
+            plan,
+            adjust_fn=fake_adjust,
+            shrink_cooldown_s=5.0,
+            grow_hysteresis_s=30.0,
+            grow_margin_gib=2.5,
+            grow_step_mib=1024,
         )
-        rec = ModelRecord(id="qwen4", info=m, source="managed", managed=True)
 
-        def plan_factory(r: ModelRecord):
-            pl = build_plan(hw, r.info)
-            pl.est_phys_gib = 9.0
-            pl.moe_cache_mib = 5888
-            pl.min_moe_cache_mib = 1472
-            pl.cache_ram_mib = 512
-            pl.cache_ssd_mib = 16384
-            return hw, pl
+        # 1. Severe pressure shrinks cram -> 0 and MoE -> 3668 (latched backend floor!)
+        act1 = guard.step(_make_hw(24.0, pressure=4, available_ram_gib=3.0), now=100.0)
+        self.assertIsNotNone(act1)
+        self.assertEqual(act1["action"], "shrink")
+        self.assertEqual(guard.current_cache_ram_mib, 0)
+        self.assertEqual(guard.current_moe_cache_mib, 3668)
+        self.assertEqual(guard.backend_min_moe_cache_mib, 3668)
+        self.assertEqual(len(calls), 1)
 
-        async def run():
-            await pool.preload(rec, plan_factory)
-            w = pool.workers["qwen4"]
-            self.assertEqual(w.current_moe_cache_mib, 5888)
-            self.assertEqual(w.current_cache_ram_mib, 512)
+        # 2. Continued pressure after cooldown MUST NOT send repeated shrink requests (backend floor latched!)
+        act2 = guard.step(_make_hw(24.0, pressure=4, available_ram_gib=3.0), now=110.0)
+        self.assertIsNone(act2)
+        self.assertEqual(len(calls), 1)
 
-            # 1. Pressure warning / below OS reserve -> sheds cram=0 and halves MoE cache
-            hw.available_ram_gib = 3.2
-            hw.vm_pressure_level = 2
-            a1 = await ctrl.evaluate(pool, hw, now=100.0)
-            self.assertEqual(len(a1), 1)
-            self.assertEqual(a1[0]["action"], "shrink")
-            self.assertEqual(w.current_cache_ram_mib, 0)
-            self.assertEqual(w.current_moe_cache_mib, 2560)
+        # 3. Deadband (avail=5.0 < 4.0 + 2.5) holds steady
+        self.assertIsNone(guard.step(_make_hw(24.0, pressure=1, available_ram_gib=5.0), now=150.0))
 
-            # 2. Critical pressure after cooldown -> drops straight to Model Hard Floor (1472 MiB), NEVER below!
-            hw.vm_pressure_level = 4
-            a2 = await ctrl.evaluate(pool, hw, now=106.0)
-            self.assertEqual(len(a2), 1)
-            self.assertEqual(w.current_moe_cache_mib, 1472)
+        # 4. Sustained headroom grows MoE back to 5885 (slot-aligned max), then recovers 512 MiB cram!
+        hw_ok = _make_hw(24.0, pressure=1, available_ram_gib=14.0)
+        self.assertIsNone(guard.step(hw_ok, now=200.0))  # starts hysteresis timer
+        act_g1 = guard.step(hw_ok, now=231.0)
+        self.assertEqual(act_g1["action"], "grow")
+        self.assertEqual(guard.current_moe_cache_mib, 4692)
+        act_g2 = guard.step(hw_ok, now=262.0)
+        self.assertEqual(act_g2["action"], "grow")
+        self.assertEqual(guard.current_moe_cache_mib, 5716)
+        act_g3 = guard.step(hw_ok, now=293.0)
+        self.assertEqual(act_g3["action"], "grow")
+        self.assertEqual(guard.current_moe_cache_mib, 5885)
+        self.assertEqual(guard.max_moe_cache_mib, 5885)
 
-            # 3. Deadband (avail=5.5 GiB: above 4.0 OS floor, below 6.5 grow threshold) -> NO thrashing!
-            hw.vm_pressure_level = 1
-            hw.available_ram_gib = 5.5
-            self.assertEqual(await ctrl.evaluate(pool, hw, now=200.0), [])
-            self.assertEqual(w.current_moe_cache_mib, 1472)
+        # Next grow tick MUST recover 512 MiB RAM prefix cache despite 5885 vs 5888 alignment gap!
+        act_cram = guard.step(hw_ok, now=324.0)
+        self.assertIsNotNone(act_cram)
+        self.assertEqual(act_cram["action"], "grow")
+        self.assertEqual(guard.current_cache_ram_mib, 512)
 
-            # 4. Ample headroom (avail=12 GiB >= 6.5 GiB): must hold for 30s hysteresis before growing +1024 MiB
-            hw.available_ram_gib = 12.0
-            self.assertEqual(await ctrl.evaluate(pool, hw, now=210.0), [])  # starts timer
-            self.assertEqual(await ctrl.evaluate(pool, hw, now=235.0), [])  # only 25s elapsed
-            a3 = await ctrl.evaluate(pool, hw, now=241.0)                   # 31s elapsed -> +1024 MiB!
-            self.assertEqual(len(a3), 1)
-            self.assertEqual(a3[0]["action"], "grow")
-            self.assertEqual(w.current_moe_cache_mib, 2496)
+    def test_failed_resize_keeps_ceiling_and_retries(self):
+        plan = build_plan(_make_hw(24.0, available_ram_gib=19.0), _make_qwen4())
+        fail_once = [True]
 
-        asyncio.run(run())
+        def flaky_adjust(payload: dict) -> dict:
+            if fail_once[0]:
+                fail_once[0] = False
+                return {"ok": False, "error": "timeout"}
+            return {"ok": True, "moe_active_mib": payload.get("moe_cache_mib", 5888), "moe_max_mib": 5888}
 
+        guard = ElasticMemoryGuard(plan, adjust_fn=flaky_adjust, grow_hysteresis_s=30.0)
+        guard.current_moe_cache_mib = 4864
+        hw_ok = _make_hw(24.0, pressure=1, available_ram_gib=16.0)
+        self.assertIsNone(guard.step(hw_ok, now=10.0))
+        # First grow fails -> ceiling stays 5888 and current stays 4864
+        self.assertIsNone(guard.step(hw_ok, now=41.0))
+        self.assertEqual(guard.max_moe_cache_mib, 5888)
+        self.assertEqual(guard.current_moe_cache_mib, 4864)
+        # Next tick retries and succeeds
+        act = guard.step(hw_ok, now=46.0)
+        self.assertIsNotNone(act)
+        self.assertEqual(guard.current_moe_cache_mib, 5888)
 
-class TestReleaseAndSafetyRegressions(unittest.TestCase):
-    def test_issue1_doctor_detects_broken_binary_and_rpath_issues(self):
-        """Issue 1: doctor detects dyld-broken binaries (rc=1) and flags hardcoded LC_RPATH / Homebrew dylibs."""
+    def test_post_memory_control_handles_split_header_and_body(self):
+        import http.client
+
+        body = b'{"ok":true,"moe_active_mib":3668,"moe_max_mib":5885}'
+        chunks = [
+            f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode(),
+            body[:15],
+            body[15:],
+        ]
+
+        class _ChunkedStream(io.RawIOBase):
+            def __init__(self, parts: list[bytes]):
+                self._parts = list(parts)
+
+            def readable(self) -> bool:
+                return True
+
+            def readinto(self, b: bytearray) -> int:
+                if not self._parts:
+                    return 0
+                cur = self._parts.pop(0)
+                n = min(len(b), len(cur))
+                b[:n] = cur[:n]
+                if n < len(cur):
+                    self._parts.insert(0, cur[n:])
+                return n
+
+        class _FakeSock:
+            def makefile(self, _mode: str):
+                return io.BufferedReader(_ChunkedStream(chunks))
+
+        resp = http.client.HTTPResponse(_FakeSock())
+        resp.begin()
+
+        class _FakeConn:
+            def __init__(self, *_a, **_kw):
+                pass
+
+            def request(self, *_a, **_kw):
+                pass
+
+            def getresponse(self):
+                return resp
+
+            def close(self):
+                pass
+
+        with mock.patch("http.client.HTTPConnection", _FakeConn):
+            res = post_memory_control("127.0.0.1", 8000, {"moe_cache_mib": 3584})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["moe_active_mib"], 3668)
+        self.assertEqual(res["moe_max_mib"], 5885)
+
+    def test_patch15_reservation_flags_and_elastic_full_recovery(self):
+        # Tightened boot (12.0 GiB avail on 24 GB Mac): reserves ideal 5888 MiB, activates ~4416 MiB
+        hw_boot = _make_hw(24.0, available_ram_gib=12.0)
+        plan = build_plan(hw_boot, _make_qwen4(), profile="balanced")
+        self.assertTrue(plan.fits_budget)
+        self.assertTrue(plan.host_tightened)
+        self.assertEqual(plan.ideal_moe_cache_mib, 5888)
+        self.assertLess(plan.moe_cache_mib, 5888)
+        self.assertGreaterEqual(plan.moe_cache_mib, 3584)
+        self.assertEqual(plan.cache_ram_mib, 0)
+        self.assertEqual(plan.ideal_cache_ram_mib, 512)
+
         with tempfile.TemporaryDirectory() as td:
-            llama_dir = Path(td) / "llama.cpp"
-            bin_dir = llama_dir / "build" / "bin"
-            bin_dir.mkdir(parents=True)
-            for b in ("llama-server", "llama-cli", "llama-completion", "llama-tokenize"):
-                (bin_dir / b).write_bytes(b"fake")
-
-            fake_fail = mock.Mock(
-                returncode=134,
-                stdout="",
-                stderr="dyld[1234]: Library not loaded: @rpath/libllama-server-impl.dylib\n",
+            cmd = build_llama_args(
+                plan, "serve", Path("/tmp/llama"),
+                slot_dir=Path(td) / "slots",
+                prompt_cache_dir=Path(td) / "pc",
             )
-            with mock.patch("macflash_pkg.cli.subprocess.run", return_value=fake_fail):
-                status, broken, reloc = _check_binary_runtime(bin_dir / "llama-server")
-                self.assertTrue(broken)
-                self.assertFalse(reloc)
-                self.assertIn("BROKEN", status)
-                self.assertIn("libllama-server-impl.dylib", status)
+            self.assertEqual(cmd[cmd.index("--moe-cache-mib") + 1], "5888")
+            self.assertIn("--moe-cache-initial-mib", cmd)
+            self.assertEqual(cmd[cmd.index("--moe-cache-initial-mib") + 1], str(plan.moe_cache_mib))
 
-                args = build_parser().parse_args(["doctor", "--llama-dir", str(llama_dir)])
-                with mock.patch("sys.stdout", new_callable=io.StringIO):
-                    self.assertEqual(cmd_doctor(args), 1)
+        # Simulate Patch 15 live recovery when background apps close (avail -> 15.0 GiB)
+        plan.moe_cache_mib = 4416
+        backend_active = [4414]
 
-            # Binary runs on build machine, but still embeds hardcoded LC_RPATH and Homebrew OpenSSL
-            fake_ok = mock.Mock(returncode=0, stdout="version: 1.1.1\n", stderr="")
-            with mock.patch("macflash_pkg.cli.subprocess.run", return_value=fake_ok), \
-                 mock.patch("macflash_pkg.cli.platform.system", return_value="Darwin"), \
-                 mock.patch("macflash_pkg.cli.shutil.which", return_value="/usr/bin/otool"), \
-                 mock.patch(
-                     "macflash_pkg.cli._inspect_macho_binary",
-                     return_value=(
-                         ["/build/machine/llama.cpp/build/bin"],
-                         [],
-                         ["/build/machine/llama.cpp/build/bin"],
-                         ["/opt/homebrew/opt/openssl@4/lib/libssl.4.dylib"],
-                     ),
+        def fake_backend(payload: dict) -> dict:
+            if "moe_cache_mib" in payload:
+                req = payload["moe_cache_mib"]
+                backend_active[0] = 5885 if req >= 5885 else req
+            res = {"ok": True, "moe_active_mib": backend_active[0], "moe_max_mib": 5885}
+            if "cache_ram_mib" in payload:
+                res["cache_ram_mib"] = payload["cache_ram_mib"]
+            return res
+
+        guard = ElasticMemoryGuard(
+            plan,
+            adjust_fn=fake_backend,
+            grow_hysteresis_s=30.0,
+            grow_margin_gib=2.5,
+            grow_step_mib=1024,
+        )
+        guard.sync_from_backend()
+        self.assertEqual(guard.current_moe_cache_mib, 4414)
+        self.assertEqual(guard.max_moe_cache_mib, 5885)
+
+        hw_recovered = _make_hw(24.0, pressure=1, available_ram_gib=15.0)
+        self.assertIsNone(guard.step(hw_recovered, now=0.0))  # starts hysteresis timer
+        act30 = guard.step(hw_recovered, now=30.0)
+        self.assertEqual(act30["action"], "grow")
+        self.assertEqual(guard.current_moe_cache_mib, 5438)
+
+        act60 = guard.step(hw_recovered, now=60.0)
+        self.assertEqual(act60["action"], "grow")
+        self.assertEqual(guard.current_moe_cache_mib, 5885)
+
+        act90 = guard.step(hw_recovered, now=90.0)
+        self.assertEqual(act90["action"], "grow")
+        self.assertEqual(guard.current_cache_ram_mib, 512)
+
+
+class TestCLIAndReleaseSafety(unittest.TestCase):
+    def test_find_default_model_prefers_qwen4_shard_1_and_skips_aux(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _write_minimal_gguf(root / "MTP" / "mtp-Qwen4-35B-Q6_K.gguf")
+            _write_minimal_gguf(root / "mmproj-F16.gguf")
+            _write_minimal_gguf(root / "other" / "Other-Q4_K_M.gguf", arch="qwen3moe")
+            p1 = root / "qwen4" / "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+            p2 = root / "qwen4" / "Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
+            _write_minimal_gguf(p1)
+            _write_minimal_gguf(p2)
+            self.assertEqual(find_default_model(root), p1)
+
+    def test_serve_run_bench_refuse_over_budget_before_launch(self):
+        hw = _make_hw(16.0)
+        qwen4 = _make_qwen4(ctx_train=1048576)
+        bad = build_plan(hw, qwen4, ctx_arg="1048576")
+        self.assertFalse(bad.fits_budget)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bins = root / "build/bin"
+            bins.mkdir(parents=True)
+            for exe in ("llama-server", "llama-cli", "llama-completion"):
+                (bins / exe).touch()
+            for mode in ("run", "serve", "bench"):
+                args = build_parser().parse_args([mode, "--llama-dir", str(root), str(qwen4.primary_path)])
+                if hasattr(args, "slot_dir"):
+                    args.slot_dir = str(root / "slots")
+                with mock.patch.object(cli, "_make_plan", return_value=bad), \
+                     mock.patch("os.execv") as m_exec, \
+                     mock.patch("subprocess.Popen") as m_popen, \
+                     mock.patch("subprocess.call", return_value=0) as m_call, \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    rc = cmd_bench(args) if mode == "bench" else cmd_serve_or_run(args, mode)
+                    self.assertEqual(rc, 1)
+                    m_exec.assert_not_called()
+                    m_popen.assert_not_called()
+                    m_call.assert_not_called()
+
+    def test_serve_uses_elastic_guard_unless_disabled(self):
+        pl = build_plan(_make_hw(24.0, available_ram_gib=19.0), _make_qwen4())
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            srv_bin = root / "build/bin/llama-server"
+            srv_bin.parent.mkdir(parents=True)
+            srv_bin.touch()
+
+            args = build_parser().parse_args(["serve", "--llama-dir", str(root), str(pl.model.primary_path)])
+            args.slot_dir = str(root / "slots")
+            with mock.patch.object(cli, "_make_plan", return_value=pl), \
+                 mock.patch.object(cli, "_run_server_with_elastic_guard", return_value=0) as m_guard, \
+                 mock.patch("os.execv") as m_exec, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                rc = cmd_serve_or_run(args, "serve")
+            self.assertEqual(rc, 0)
+            m_guard.assert_called_once()
+            m_exec.assert_not_called()
+
+            # --no-elastic bypasses guard and execs directly
+            args_no = build_parser().parse_args(["serve", "--no-elastic", "--llama-dir", str(root), str(pl.model.primary_path)])
+            args_no.slot_dir = str(root / "slots")
+            with mock.patch.object(cli, "_make_plan", return_value=pl), \
+                 mock.patch.object(cli, "_run_server_with_elastic_guard", return_value=0) as m_guard2, \
+                 mock.patch("os.execv") as m_exec2, \
+                 contextlib.redirect_stdout(io.StringIO()):
+                rc = cmd_serve_or_run(args_no, "serve")
+            self.assertEqual(rc, 0)
+            m_guard2.assert_not_called()
+            m_exec2.assert_called_once()
+
+    def test_doctor_detects_broken_binary_and_rpath_issues(self):
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td) / "build/bin"
+            bdir.mkdir(parents=True)
+            fake_bin = bdir / "llama-server"
+            fake_bin.write_text("#!/bin/sh\necho 'dyld: Library not loaded: @rpath/libllama.dylib' >&2\nexit 134\n")
+            fake_bin.chmod(0o755)
+            status, is_broken, is_reloc = _check_binary_runtime(fake_bin)
+            self.assertTrue(is_broken)
+            self.assertFalse(is_reloc)
+            self.assertIn("Library not loaded", status)
+
+            ok_bin = bdir / "llama-cli"
+            ok_bin.write_text("#!/bin/sh\necho 'version: 1'\nexit 0\n")
+            ok_bin.chmod(0o755)
+            with mock.patch("platform.system", return_value="Darwin"), \
+                 mock.patch("shutil.which", return_value="/usr/bin/otool"), \
+                 mock.patch.object(
+                     cli, "_inspect_macho_binary",
+                     return_value=(["/Users/builder/llama/build/bin"], ["libllama.dylib"], ["/Users/builder/llama/build/bin"], []),
                  ):
-                status, broken, reloc = _check_binary_runtime(bin_dir / "llama-server")
-                self.assertFalse(broken)
-                self.assertFalse(reloc)
-                self.assertIn("non-relocatable", status)
+                st2, br2, rel2 = _check_binary_runtime(ok_bin)
+                self.assertFalse(br2)
+                self.assertFalse(rel2)
+                self.assertIn("non-relocatable", st2)
 
-                strict_args = build_parser().parse_args(["doctor", "--strict", "--llama-dir", str(llama_dir)])
-                with mock.patch("sys.stdout", new_callable=io.StringIO):
-                    self.assertEqual(cmd_doctor(strict_args), 1)
+            args = build_parser().parse_args(["doctor", "--strict", "--llama-dir", str(td)])
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cmd_doctor(args), 1)
 
-            # Clean relocatable @loader_path binary passes doctor --strict with rc=0
-            with mock.patch("macflash_pkg.cli.subprocess.run", return_value=fake_ok), \
-                 mock.patch("macflash_pkg.cli.platform.system", return_value="Darwin"), \
-                 mock.patch("macflash_pkg.cli.shutil.which", return_value="/usr/bin/otool"), \
-                 mock.patch("macflash_pkg.cli._inspect_macho_binary", return_value=(["@loader_path"], [], [], [])):
-                status, broken, reloc = _check_binary_runtime(bin_dir / "llama-server")
-                self.assertFalse(broken)
-                self.assertTrue(reloc)
-                self.assertEqual(status, "READY (relocatable)")
-
-                strict_args = build_parser().parse_args(["doctor", "--strict", "--llama-dir", str(llama_dir)])
-                with mock.patch("sys.stdout", new_callable=io.StringIO):
-                    self.assertEqual(cmd_doctor(strict_args), 0)
-
-    def test_issue2_rm_refuses_ambiguous_duplicate_gguf_name_and_duplicate_filename(self):
-        """Issue 2: Two quants sharing GGUF general.name (or same filename) must NEVER delete first match."""
+    def test_install_migrates_only_known_patch_and_preserves_local_edits(self):
         with tempfile.TemporaryDirectory() as td:
-            managed_root = Path(td) / "managed"
-            q1 = managed_root / "Qwen4-UD-IQ4_XS.gguf"
-            q2 = managed_root / "Qwen4-UD-Q4_K_XL.gguf"
-            _write_gguf_with_name(q1, "Qwen4-35B-A3B", b"quant-iq4")
-            _write_gguf_with_name(q2, "Qwen4-35B-A3B", b"quant-q4xl")
-            cfg = {"model_dirs": [str(managed_root)], "models": {}}
+            root = Path(td)
+            ll = root / "llama.cpp"
+            ll.mkdir()
 
-            # Querying the shared GGUF general.name MUST be refused as ambiguous; BOTH files survive!
-            ok_amb, msg_amb = remove_managed_model(
-                "Qwen4-35B-A3B", cfg=cfg, managed_root=managed_root, include_external=False
-            )
-            self.assertFalse(ok_amb)
-            self.assertIn("ambiguous", msg_amb.lower())
-            self.assertIn("qwen4-ud-iq4_xs", msg_amb)
-            self.assertIn("qwen4-ud-q4_k_xl", msg_amb)
-            self.assertTrue(q1.exists())
-            self.assertTrue(q2.exists())
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(ll), *args])
 
-            # Router also refuses ambiguous shared GGUF name instead of picking first
-            recs = discover_models(cfg=cfg, include_external=False, managed_root=managed_root)
-            with self.assertRaises(AmbiguousModelError):
-                route_model(recs, {}, "/v1/chat/completions", "Qwen4-35B-A3B")
+            git("init", "-q")
+            source = ll / "sample.cpp"
+            source.write_text("base\n")
+            git("add", "sample.cpp")
+            git("-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").decode().strip()
+            source.write_text("new\n")
+            new_patch = root / "update.patch"
+            new_patch.write_bytes(git("diff"))
+            source.write_text("old\n")
+            known = hashlib.sha256(git("diff", "--binary", "HEAD")).hexdigest()
 
-            # Exact unique ID deletes ONLY the targeted quant
-            ok_one, _ = remove_managed_model(
-                "qwen4-ud-iq4_xs", cfg=cfg, managed_root=managed_root, include_external=False
-            )
-            self.assertTrue(ok_one)
-            self.assertFalse(q1.exists())
-            self.assertTrue(q2.exists())
+            args = build_parser().parse_args(["install", "--llama-dir", str(ll)])
+            real_call = subprocess.check_call
 
-            # Duplicate filename across subdirectories: both get disambiguated IDs
-            f1 = managed_root / "dir_a" / "shared.gguf"
-            f2 = managed_root / "dir_b" / "shared.gguf"
-            _write_gguf_with_name(f1, "SharedA", b"file-a-bytes")
-            _write_gguf_with_name(f2, "SharedB", b"file-b-bytes-longer")
-            recs2 = discover_models(cfg=cfg, include_external=False, managed_root=managed_root)
-            shared_ids = sorted(mid for mid in recs2 if mid.startswith("shared-"))
-            self.assertEqual(len(shared_ids), 2)
-            self.assertNotIn("shared", recs2)
+            def skip_compile(cmd, *a, **kw):
+                if cmd[0] == "cmake":
+                    (ll / "build/bin").mkdir(parents=True, exist_ok=True)
+                    return 0
+                return real_call(cmd, *a, **kw)
 
-            for ambiguous_q in ("shared", "shared.gguf"):
-                ok_d, msg_d = remove_managed_model(
-                    ambiguous_q, cfg=cfg, managed_root=managed_root, include_external=False
-                )
-                self.assertFalse(ok_d)
-                self.assertIn("ambiguous", msg_d.lower())
-                self.assertTrue(f1.exists())
-                self.assertTrue(f2.exists())
-
-            ok_id, _ = remove_managed_model(
-                shared_ids[0], cfg=cfg, managed_root=managed_root, include_external=False
-            )
-            self.assertTrue(ok_id)
-            self.assertEqual(sum(1 for p in (f1, f2) if p.exists()), 1)
-
-    def test_issue3a_controller_recovers_prefix_cache_despite_slot_alignment_gap(self):
-        """Issue 3a: 5888 MiB planned vs 5885 MiB actual C++ slot max MUST still recover 512 MiB prefix cache."""
-        for report_max in (True, False):
-            with self.subTest(report_max=report_max):
-                hw = _make_hw(24.0)
-                hw.available_ram_gib = 18.0
-
-                class _SlotAlignedBackend(_FakeBackend):
-                    async def adjust_memory(self, handle, *, cache_ram_mib=None, moe_cache_mib=None):
-                        if cache_ram_mib is not None:
-                            handle.current_cache_ram_mib = int(cache_ram_mib)
-                        if moe_cache_mib is not None:
-                            # Simulate C++ whole-slot floor: max 5885 MiB for 5888 MiB plan (3 MiB gap)
-                            clamped = min(5885, max(1470, int(moe_cache_mib) - (2 if int(moe_cache_mib) < 5885 else 0)))
-                            handle.current_moe_cache_mib = clamped
-                        res = {
-                            "ok": True,
-                            "moe_active_mib": handle.current_moe_cache_mib,
-                        }
-                        if report_max:
-                            res["moe_max_mib"] = 5885
-                        return res
-
-                backend = _SlotAlignedBackend()
-                pool = EnginePool(backend, budget_ratio=0.68)
-                ctrl = DynamicMemoryController(
-                    shrink_cooldown_s=5.0, grow_hysteresis_s=30.0, grow_margin_gib=2.5, grow_step_mib=1024
-                )
-                m = _make_model(
-                    arch="qwen4exp",
-                    n_layers=40,
-                    n_kv_layers=10,
-                    n_ssm_layers=30,
-                    non_moe_gpu_bytes=2048 * MIB,
-                    moe_layer_bytes={i: 416 * MIB for i in range(40)},
-                    total_disk_bytes=30 * GIB,
-                )
-                rec = ModelRecord(id="qwen4", info=m, source="managed", managed=True)
-
-                def plan_factory(r: ModelRecord):
-                    pl = build_plan(hw, r.info)
-                    pl.est_phys_gib = 9.0
-                    pl.moe_cache_mib = 5888
-                    pl.min_moe_cache_mib = 1472
-                    pl.cache_ram_mib = 512
-                    pl.cache_ssd_mib = 16384
-                    return hw, pl
-
-                async def run():
-                    await pool.preload(rec, plan_factory)
-                    w = pool.workers["qwen4"]
-
-                    # Shrink under pressure -> cram drops to 0, MoE drops to ~2558 MiB
-                    hw.available_ram_gib = 3.0
-                    hw.vm_pressure_level = 2
-                    a_shrink = await ctrl.evaluate(pool, hw, now=100.0)
-                    self.assertEqual(len(a_shrink), 1)
-                    self.assertEqual(w.current_cache_ram_mib, 0)
-                    self.assertLess(w.current_moe_cache_mib, 3000)
-
-                    # Sustained high headroom -> grow MoE back to 5885 MiB AND recover cram back to 512 MiB!
-                    hw.available_ram_gib = 14.0
-                    hw.vm_pressure_level = 1
-                    t = 200.0
-                    await ctrl.evaluate(pool, hw, now=t)  # start hysteresis timer
-                    for _ in range(10):
-                        t += 31.0
-                        await ctrl.evaluate(pool, hw, now=t)
-
-                    self.assertEqual(w.current_moe_cache_mib, 5885)
-                    self.assertEqual(w.max_moe_cache_mib, 5885)
-                    self.assertEqual(w.current_cache_ram_mib, 512)
-
-                    # Fully converged: subsequent ticks emit NO spurious grow actions
-                    t += 31.0
-                    self.assertEqual(await ctrl.evaluate(pool, hw, now=t), [])
-
-                asyncio.run(run())
-
-    def test_issue3b_cli_serve_run_bench_enforce_single_model_budget(self):
-        """Issue 3b: Direct CLI `serve`, `run`, and `bench` MUST block over-budget configs before launch."""
-        qwen4 = _make_model(
-            arch="qwen4exp",
-            n_layers=40,
-            n_kv_layers=10,
-            n_ssm_layers=30,
-            ctx_train=1048576,
-            non_moe_gpu_bytes=2048 * MIB,
-            moe_layer_bytes={i: 416 * MIB for i in range(40)},
-            total_disk_bytes=30 * GIB,
-        )
-        parser = build_parser()
-
-        for ram_s, profile in (("16", "balanced"), ("24", "eco")):
-            hw = _make_hw(float(ram_s))
-            with mock.patch("macflash_pkg.cli.probe_hardware", return_value=hw), \
-                 mock.patch("macflash_pkg.cli.inspect_gguf", return_value=qwen4), \
-                 mock.patch("macflash_pkg.cli.os.execv") as m_execv, \
-                 mock.patch("macflash_pkg.cli.subprocess.call") as m_call:
-
-                # serve (flags before model so argparse.REMAINDER does not swallow them)
-                srv_args = parser.parse_args(["serve", "--ram-gib", ram_s, "--profile", profile, "--ctx", "1048576", "/tmp/qwen4.gguf"])
-                err_buf = io.StringIO()
-                with mock.patch("sys.stdout", new_callable=io.StringIO), mock.patch("sys.stderr", err_buf):
-                    rc_srv = cmd_serve_or_run(srv_args, "serve")
-                self.assertEqual(rc_srv, 1)
-                self.assertIn("budget", err_buf.getvalue().lower())
-                m_execv.assert_not_called()
-
-                # run
-                run_args = parser.parse_args(["run", "--ram-gib", ram_s, "--profile", profile, "--ctx", "1048576", "/tmp/qwen4.gguf"])
-                err_buf = io.StringIO()
-                with mock.patch("sys.stdout", new_callable=io.StringIO), mock.patch("sys.stderr", err_buf):
-                    rc_run = cmd_serve_or_run(run_args, "run")
-                self.assertEqual(rc_run, 1)
-                self.assertIn("budget", err_buf.getvalue().lower())
-                m_execv.assert_not_called()
-
-                # bench
-                ben_args = parser.parse_args(["bench", "/tmp/qwen4.gguf", "--ram-gib", ram_s, "--profile", profile, "--ctx", "1048576"])
-                err_buf = io.StringIO()
-                with mock.patch("sys.stdout", new_callable=io.StringIO), mock.patch("sys.stderr", err_buf):
-                    rc_ben = cmd_bench(ben_args)
-                self.assertEqual(rc_ben, 1)
-                self.assertIn("budget", err_buf.getvalue().lower())
-                m_call.assert_not_called()
-
-        # Also verify over-RAM dense model with huge KV cache > target_metal_mib marks fits_budget=False
-        dense = _make_model(
-            arch="llama",
-            n_layers=32,
-            n_kv_layers=32,
-            n_head_kv=8,
-            head_k=128,
-            head_v=128,
-            ctx_train=1048576,
-            n_experts=0,
-            n_expert_used=0,
-            moe_layer_bytes={},
-            non_moe_gpu_bytes=20 * GIB,
-            total_disk_bytes=20 * GIB,
-        )
-        pl_dense_1m = build_plan(_make_hw(16.0), dense, ctx_arg="1048576")
-        self.assertFalse(pl_dense_1m.fits_budget)
-        self.assertIn("non-offloadable", pl_dense_1m.budget_error.lower())
+            with mock.patch.object(cli, "PATCH_FILE", new_patch), \
+                 mock.patch.object(cli, "LLAMA_BASE_COMMIT", base), \
+                 mock.patch.object(cli, "LEGACY_PATCH_DIGESTS", {known}), \
+                 mock.patch.object(cli.subprocess, "check_call", side_effect=skip_compile), \
+                 contextlib.redirect_stderr(io.StringIO()), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                source.write_text("old with local edits\n")
+                self.assertNotEqual(cmd_install(args), 0)
+                self.assertEqual(source.read_text(), "old with local edits\n")
+                source.write_text("old\n")
+                self.assertEqual(cmd_install(args), 0)
+                self.assertEqual(source.read_text(), "new\n")
+                self.assertEqual(cmd_install(args), 0)
+                self.assertEqual(git("diff", "--cached"), b"")
 
 
 if __name__ == "__main__":

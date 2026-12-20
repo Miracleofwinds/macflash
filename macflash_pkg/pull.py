@@ -14,45 +14,88 @@ from typing import Any
 
 from .gguf import is_auxiliary_gguf
 from .hardware import GIB, HardwareInfo
-from .registry import DEFAULT_MODELS_DIR, MODEL_ALIASES
+from .planner import compute_target_metal_mib
 
-# Higher score = higher fidelity (picked when hardware budget allows 0-Swap sweet spot)
-QUANT_RANK: list[tuple[str, int]] = [
-    ("BF16", 100),
-    ("F16", 99),
-    ("Q8_0", 95),
-    ("Q6_K_XL", 90),
-    ("Q6_K", 88),
-    ("Q5_K_M", 82),
-    ("Q5_K_S", 80),
-    ("Q5_0", 78),
-    ("Q4_K_XL", 75),
-    ("Q4_K_M", 72),
-    ("UD-Q4_K_XL", 74),
-    ("UD-Q4_K_M", 71),
-    ("UD-IQ4_XS", 68),
-    ("IQ4_XS", 66),
-    ("IQ4_NL", 64),
-    ("Q4_K_S", 62),
-    ("Q4_0", 60),
-    ("UD-Q3_K_XL", 55),
-    ("Q3_K_L", 52),
-    ("Q3_K_M", 50),
-    ("UD-IQ3_XXS", 47),
-    ("IQ3_S", 46),
-    ("IQ3_M", 45),
-    ("IQ3_XXS", 42),
-    ("Q3_K_S", 40),
-    ("UD-IQ2_XXS", 35),
-    ("IQ2_S", 33),
-    ("IQ2_M", 32),
-    ("IQ2_XS", 30),
-    ("IQ2_XXS", 28),
-    ("Q2_K_L", 26),
-    ("Q2_K", 24),
-    ("IQ1_M", 18),
-    ("IQ1_S", 15),
+CONFIG_DIR = Path.home() / ".macflash"
+DEFAULT_MODELS_DIR = CONFIG_DIR / "models"
+DEFAULT_QWEN4_REPO = "unsloth/Qwen4-35B-A3B-GGUF"
+
+# Default curated aliases focused on Qwen4-35B-A3B
+MODEL_ALIASES: dict[str, str] = {
+    "qwen4-35b": DEFAULT_QWEN4_REPO,
+    "qwen4": DEFAULT_QWEN4_REPO,
+}
+
+# Experience-First / Efficiency-First quantization tiers for Apple Silicon:
+# (pattern, tier, within_tier_rank) — lower tier wins across tiers, higher rank wins inside a tier.
+# Once a quant reaches the ~4-bit lossless quality knee (Tier 1/2), MacFlash ALWAYS prefers the most
+# compact, highest-bandwidth, lowest-RAM variant (e.g. UD-IQ4_XS > Q4_K_M > UD-Q4_K_XL) instead of
+# bloating into Q5/Q6/Q8/BF16. Users can always override explicitly with `repo:QUANT`.
+QUANT_EFFICIENCY_TIERS: list[tuple[str, int, int]] = [
+    # Tier 1: Sweet-spot compact 4-bit (~4.1–4.5 bpw, best speed + ~99% FP16 quality)
+    ("UD-IQ4_XS", 1, 100),
+    ("MXFP4", 1, 95),
+    ("NVFP4", 1, 94),
+    ("IQ4_XS", 1, 90),
+    ("UD-IQ4_NL", 1, 86),
+    ("IQ4_NL", 1, 84),
+    ("UD-Q4_K_S", 1, 80),
+    ("Q4_K_S", 1, 78),
+    ("Q4_0", 1, 75),
+    ("Q4_1", 1, 72),
+    # Tier 2: Standard 4-bit (prefer leaner Q4_K_M over heavier Q4_K_XL)
+    ("UD-Q4_K_M", 2, 100),
+    ("Q4_K_M", 2, 95),
+    ("UD-Q4_K_XL", 2, 85),
+    ("Q4_K_XL", 2, 80),
+    # Tier 3: Compact 3-bit (used when 4-bit exceeds comfortable budget; prefer highest quality-per-byte)
+    ("UD-IQ3_XS", 3, 100),
+    ("UD-Q3_K_XL", 3, 95),
+    ("IQ3_M", 3, 90),
+    ("Q3_K_M", 3, 86),
+    ("Q3_K_L", 3, 84),
+    ("IQ3_S", 3, 82),
+    ("IQ3_XS", 3, 80),
+    ("UD-IQ3_XXS", 3, 76),
+    ("Q3_K_S", 3, 72),
+    ("IQ3_XXS", 3, 70),
+    # Tier 4: High-precision 5/6/8/16-bit fallback (only when repo lacks 4/3-bit or for tiny embed/rerank)
+    ("Q5_0", 4, 100),
+    ("Q5_K_S", 4, 96),
+    ("UD-Q5_K_M", 4, 92),
+    ("Q5_K_M", 4, 90),
+    ("UD-Q5_K_XL", 4, 86),
+    ("Q5_K_XL", 4, 84),
+    ("Q6_K", 4, 78),
+    ("UD-Q6_K_XL", 4, 74),
+    ("Q6_K_XL", 4, 72),
+    ("Q8_0", 4, 65),
+    ("F16", 4, 50),
+    ("BF16", 4, 48),
+    # Tier 5: Ultra-compact 2/1-bit last resort (prefer highest quality within 2/1-bit)
+    ("UD-IQ2_M", 5, 100),
+    ("IQ2_M", 5, 95),
+    ("UD-IQ2_S", 5, 90),
+    ("IQ2_S", 5, 88),
+    ("UD-IQ2_XS", 5, 84),
+    ("IQ2_XS", 5, 82),
+    ("UD-IQ2_XXS", 5, 80),
+    ("Q2_K_L", 5, 76),
+    ("UD-Q2_K_XL", 5, 74),
+    ("Q2_K", 5, 70),
+    ("IQ2_XXS", 5, 66),
+    ("UD-IQ1_M", 5, 55),
+    ("IQ1_M", 5, 50),
+    ("UD-IQ1_S", 5, 45),
+    ("IQ1_S", 5, 40),
 ]
+
+_QUANT_EXACT_MAP: dict[str, tuple[int, int]] = {
+    pat: (tier, rank) for pat, tier, rank in QUANT_EFFICIENCY_TIERS
+}
+_QUANT_SUBSTR_SORTED: list[tuple[str, int, int]] = sorted(
+    QUANT_EFFICIENCY_TIERS, key=lambda x: -len(x[0])
+)
 
 
 @dataclass
@@ -63,15 +106,20 @@ class QuantVariant:
     score: int
 
 
-def _quant_score(name: str) -> int:
-    up = name.upper()
-    for pat, sc in QUANT_RANK:
-        if pat == up:
-            return sc
-    for pat, sc in QUANT_RANK:
+def _quant_tier_and_rank(name: str) -> tuple[int, int]:
+    up = name.strip().upper()
+    exact = _QUANT_EXACT_MAP.get(up)
+    if exact is not None:
+        return exact
+    for pat, tier, rank in _QUANT_SUBSTR_SORTED:
         if pat in up:
-            return sc
-    return 10
+            return tier, rank
+    return 6, 10
+
+
+def _quant_score(name: str) -> int:
+    tier, rank = _quant_tier_and_rank(name)
+    return (7 - tier) * 100 + rank
 
 
 _SHARD_RE = re.compile(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
@@ -99,6 +147,19 @@ def _extract_quant_label(rel_path: str) -> str:
 def _is_moe_repo_hint(repo: str) -> bool:
     low = repo.lower()
     return any(k in low for k in ("-a3b", "-a2b", "-a1b", "-a4b", "-a6b", "-a10b", "-a12b", "-a14b", "-a17b", "-a22b", "-a23b", "-a32b", "-a37b", "moe", "gpt-oss", "deepseek", "mixtral", "glm-4.5", "glm-5", "minimax-m"))
+
+
+def _is_embed_or_rerank_repo(repo: str) -> bool:
+    low = repo.lower()
+    return any(k in low for k in ("embed", "rerank", "bge-", "e5-", "gte-"))
+
+
+def _pick_from_tiers(pool: list[QuantVariant], tier_order: tuple[int, ...]) -> QuantVariant | None:
+    for tier in tier_order:
+        matches = [v for v in pool if _quant_tier_and_rank(v.quant)[0] == tier]
+        if matches:
+            return max(matches, key=lambda v: (_quant_tier_and_rank(v.quant)[1], -v.total_bytes))
+    return None
 
 
 def _bucket_key(rel_path: str, qlabel: str) -> tuple[str, str, str, str]:
@@ -188,23 +249,55 @@ def select_best_quant(
                 candidates = filtered
 
     ram_gib = hw.ram_gib
-    metal_gib = hw.metal_rec_mib / 1024.0
+    balanced_target_gib = compute_target_metal_mib(hw, "balanced") / 1024.0
     is_moe = _is_moe_repo_hint(repo)
+    is_embed = _is_embed_or_rerank_repo(repo)
 
-    # Zero-swap sweet spot:
-    # - Dense: must fit inside ~82% of Metal working set (leaving room for long KV + OS)
-    # - MoE: MacFlash streams cold experts over F_NOCACHE SSD, so up to ~2.2x RAM runs smoothly!
-    budget_gib = (ram_gib * 2.2) if is_moe else (metal_gib * 0.82)
+    # Embedding / rerank tiny models: preserve retrieval fidelity (Q8_0 > F16 > BF16) when <= 2 GiB
+    if is_embed and not is_moe:
+        embed_cap_gib = min(2.0, balanced_target_gib * 0.50)
+        embed_hi = [
+            v for v in candidates
+            if (v.total_bytes / GIB) <= embed_cap_gib
+            and v.quant.upper() in ("Q8_0", "F16", "BF16")
+        ]
+        if embed_hi:
+            embed_pref = {"Q8_0": 3, "F16": 2, "BF16": 1}
+            return max(embed_hi, key=lambda v: (embed_pref.get(v.quant.upper(), 0), -v.total_bytes))
 
-    # Prefer highest quality fitting within budget
-    fitting = [v for v in candidates if (v.total_bytes / GIB) <= budget_gib]
-    if fitting:
-        # On 16–32 GB MoE Macs, cap auto-pick at Q4_K_M / UD-IQ4_XS tier unless full model fits comfortably in RAM
-        if is_moe and ram_gib <= 32.5:
-            q4_fit = [v for v in fitting if (v.total_bytes / GIB) <= metal_gib * 0.80 or v.score <= 75]
-            if q4_fit:
-                return max(q4_fit, key=lambda v: (v.score, v.total_bytes))
-        return max(fitting, key=lambda v: (v.score, v.total_bytes))
+    if not is_moe:
+        # Dense: weights must fit inside ~82% of balanced Metal working-set budget for 100% GPU residency
+        # + long KV headroom. Prefer compact 4-bit sweet spot (Tier 1 -> Tier 2 -> Tier 3) over Q5/Q6/Q8 bloat.
+        dense_weight_cap_gib = balanced_target_gib * 0.82
+        fitting = [v for v in candidates if (v.total_bytes / GIB) <= dense_weight_cap_gib]
+        if fitting:
+            pick = _pick_from_tiers(fitting, (1, 2, 3, 4, 5, 6))
+            if pick is not None:
+                return pick
+        return min(candidates, key=lambda v: v.total_bytes)
+
+    # MoE: strictly monotonic Experience-First selection across Full-GPU and Streaming regimes.
+    # Always prefers Tier 1/2 compact 4-bit (e.g. UD-IQ4_XS) whenever it fits streaming budget
+    # (<= 2.10x RAM), dropping to Tier 3/5 only when no 4-bit variant fits.
+    full_gpu_cap_gib = balanced_target_gib * 0.90
+    max_stream_gib = ram_gib * 2.10
+
+    full_gpu_pool = [v for v in candidates if (v.total_bytes / GIB) <= full_gpu_cap_gib]
+    # Regime 1: Full-GPU Sweet-Spot 4-bit (Tier 1 compact 4-bit -> Tier 2 standard 4-bit)
+    pick = _pick_from_tiers(full_gpu_pool, (1, 2))
+    if pick is not None:
+        return pick
+
+    # Regime 2: Streaming (<= 2.10x RAM): Tier 1 -> Tier 2 -> Tier 3 -> Tier 5
+    stream_pool = [v for v in candidates if (v.total_bytes / GIB) <= max_stream_gib]
+    pick = _pick_from_tiers(stream_pool, (1, 2, 3, 5))
+    if pick is not None:
+        return pick
+
+    # Regime 3: Repo only provides Tier 4 (Q5/Q6/Q8/BF16) or unknown quants
+    pick = _pick_from_tiers(full_gpu_pool, (4, 6)) or _pick_from_tiers(stream_pool, (4, 6))
+    if pick is not None:
+        return pick
 
     # Fallback: smallest available quant
     return min(candidates, key=lambda v: v.total_bytes)
@@ -304,12 +397,17 @@ def download_file_resumable(url: str, dest: Path, expected_size: int = 0) -> Non
 
 
 def pull_model(
-    spec: str,
-    hw: HardwareInfo,
+    spec: str = "qwen4-35b",
+    hw: HardwareInfo | None = None,
     models_dir: Path = DEFAULT_MODELS_DIR,
     dry_run: bool = False,
 ) -> Path | None:
+    if hw is None:
+        from .hardware import probe_hardware
+        hw = probe_hardware()
     repo, req_quant = resolve_repo_and_quant(spec)
+    if "qwen4" not in repo.lower():
+        print(f"[macflash pull] Note: MacFlash is optimized for Qwen4-35B-A3B; pulling '{repo}' in experimental mode.")
     print(f"[macflash pull] Inspecting {repo} for {hw.chip} ({hw.ram_gib:.1f} GiB RAM) ...")
     tree = fetch_repo_tree(repo)
     variants, mmprojs = group_repo_ggufs(tree)
@@ -323,7 +421,13 @@ def pull_model(
         print(f"ERROR: quant '{req_quant}' not found. Available: {avail}", file=sys.stderr)
         return None
 
-    print(f"[macflash pull] Auto-selected quant: {chosen.quant} ({len(chosen.files)} shard(s), {chosen.total_bytes / GIB:.2f} GiB)")
+    if req_quant:
+        print(f"[macflash pull] Selected quant     : {chosen.quant} ({len(chosen.files)} shard(s), {chosen.total_bytes / GIB:.2f} GiB)")
+    else:
+        print(
+            f"[macflash pull] Auto-selected quant: {chosen.quant} ({len(chosen.files)} shard(s), "
+            f"{chosen.total_bytes / GIB:.2f} GiB) [experience-first; override with repo:QUANT]"
+        )
     mmproj_pick = mmprojs[0] if mmprojs else None
     if mmproj_pick:
         print(f"[macflash pull] Companion mmproj   : {mmproj_pick[0]} ({mmproj_pick[1] / GIB:.2f} GiB)")
@@ -350,5 +454,5 @@ def pull_model(
         url = f"https://huggingface.co/{quoted_repo}/resolve/main/{qpath}?download=true"
         download_file_resumable(url, dest_dir / Path(rpath).name, sz)
 
-    print(f"[macflash pull] Ready: {primary_dest}")
+    print(f"[macflash pull] Ready: {primary_dest} (next: ./macflash serve)")
     return primary_dest

@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>MacFlash — Memory-First MoE Inference for Apple Silicon</title>
-<meta name="description" content="Run 32 GB-class MoE models locally on a 24 GB Apple Silicon Mac. Zero-dependency multi-model server extending llama.cpp with Metal+SSD streaming, 256K context, OpenAI & Anthropic APIs, and 98.8 ms live elastic memory shrinking."/>
-<meta property="og:title" content="MacFlash — Apple Silicon MoE Inference Engine"/>
-<meta property="og:description" content="Run 32 GB-class MoE models on a 24 GB Mac. 256K context, OpenAI + Anthropic /v1/messages, SSD prompt cache, and 98.8 ms live elastic memory shrinking."/>
+<title>MacFlash — Dedicated Qwen4-35B-A3B Engine for Apple Silicon</title>
+<meta name="description" content="Run 32 GB-class Qwen4-35B-A3B locally on a 24 GB Apple Silicon Mac. Zero-dependency inference engine extending llama.cpp with Metal+SSD streaming, 256K context, OpenAI & Anthropic APIs, and 98.8 ms live elastic memory shrinking."/>
+<meta property="og:title" content="MacFlash — Qwen4-35B-A3B Engine for Apple Silicon"/>
+<meta property="og:description" content="Run Qwen4-35B-A3B locally on a 24 GB Mac. 256K context, OpenAI + Anthropic /v1/messages, SSD prompt cache, and 98.8 ms live elastic memory shrinking."/>
 <meta property="og:type" content="website"/>
 <meta property="og:url" content="https://miracleofwinds.github.io/macflash/"/>
 <style>
@@ -926,11 +926,11 @@
       <span>Apple Silicon · macOS 14+ (M1–M6) · MIT</span>
     </div>
 
-    <h1 class="hero-anim" style="--d:80ms" data-i18n="heroTitle">Run 32 GB MoE models on a 24 GB Mac.</h1>
+    <h1 class="hero-anim" style="--d:80ms" data-i18n="heroTitle">Run Qwen4-35B on a 24 GB Mac.</h1>
 
     <p class="lead hero-anim" style="--d:150ms" data-i18n="heroLead">
-      Memory-first inference engine and zero-dependency multi-model server extending <strong>llama.cpp</strong>.
-      Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong>,
+      Dedicated memory-first Apple Silicon engine for <strong>Qwen4-35B-A3B</strong>, extending <strong>llama.cpp</strong>.
+      Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong> directly,
       and elastically shrink cache memory in <strong>98.8 ms without restarting</strong>.
     </p>
 
@@ -992,6 +992,7 @@
           <span class="pill-thumb" id="ram-thumb"></span>
           <button type="button" data-ram="16">16 GB</button>
           <button type="button" data-ram="24" class="active">24 GB</button>
+          <button type="button" data-ram="32">32 GB</button>
           <button type="button" data-ram="36">36 GB</button>
           <button type="button" data-ram="64">64 GB</button>
         </div>
@@ -1036,28 +1037,23 @@
   <section id="support" class="reveal">
     <div class="sec-head">
       <div>
-        <h2 data-i18n="supTitle">What’s Supported</h2>
-        <p class="sec-sub" data-i18n="supSub">Out-of-the-box protocols, model architectures, local GGUF caches, and Apple Silicon platforms.</p>
+        <h2 data-i18n="supTitle">Focused Scope</h2>
+        <p class="sec-sub" data-i18n="supSub">Laser-focused on making Qwen4-35B-A3B fast, lean, and zero-swap across Apple Silicon Macs.</p>
       </div>
     </div>
 
     <div class="support-grid">
       <div class="sup-card">
         <div class="sup-head">
-          <h3 data-i18n="s1Title">Models &amp; MoE Architectures</h3>
-          <span class="sup-hint" data-i18n="s1Hint">Click alias to copy pull</span>
+          <h3 data-i18n="s1Title">Primary Model · Qwen4-35B-A3B</h3>
+          <span class="sup-hint" data-i18n="s1Hint">Click to copy pull</span>
         </div>
-        <p class="sup-desc" data-i18n="s1Desc">Built-in hardware-matched pull aliases plus any Hugging Face GGUF repo. Patch 11 covers 40+ MoE archs; Patch 12 Layer-First covers qwen4exp, qwen3moe, openai-moe, qwen35moe, and deepseek2.</p>
+        <p class="sup-desc" data-i18n="s1Desc">Optimized end-to-end for Qwen4-35B-A3B (qwen4exp: 30 DeltaNet + 10 QSA + 256×8 MoE + Engram). Defaults across all Macs (16–128 GB) to UD-IQ4_XS (29.84 GiB); override with qwen4-35b:QUANT. Other GGUFs run experimentally with a warning.</p>
         <div class="chips" id="alias-chips">
           <button type="button" class="chip green" data-pull="qwen4-35b">qwen4-35b ★</button>
-          <button type="button" class="chip" data-pull="qwen3-30b">qwen3-30b</button>
-          <button type="button" class="chip" data-pull="qwen3-235b">qwen3-235b</button>
-          <button type="button" class="chip" data-pull="qwen3.5-35b">qwen3.5-35b</button>
-          <button type="button" class="chip" data-pull="gpt-oss-20b">gpt-oss-20b</button>
-          <button type="button" class="chip" data-pull="gpt-oss-120b">gpt-oss-120b</button>
-          <button type="button" class="chip" data-pull="glm-4.5-air">glm-4.5-air</button>
-          <button type="button" class="chip" data-pull="bge-m3">bge-m3</button>
-          <span class="chip blue">QSA · MLA · GQA · VLM</span>
+          <span class="chip blue">UD-IQ4_XS (16–128 GB)</span>
+          <span class="chip">MTP-3 Speculative</span>
+          <span class="chip">256K Context</span>
         </div>
       </div>
 
@@ -1066,15 +1062,13 @@
           <h3 data-i18n="s2Title">APIs &amp; Coding Clients</h3>
           <span class="sup-hint">127.0.0.1:8000</span>
         </div>
-        <p class="sup-desc" data-i18n="s2Desc">Drop-in local server with strict capability routing (chat, vision, embedding, rerank) and live SSE streaming.</p>
+        <p class="sup-desc" data-i18n="s2Desc">Direct zero-hop llama-server serving OpenAI and Anthropic protocols with SSE streaming, built-in web chat, and live Patch 14–15 memory control.</p>
         <div class="chips">
           <span class="chip blue">Claude Code</span>
           <span class="chip blue">Cursor / OpenCode</span>
           <span class="chip">/v1/messages</span>
           <span class="chip">/v1/chat/completions</span>
           <span class="chip">/v1/responses</span>
-          <span class="chip">/v1/embeddings</span>
-          <span class="chip">/v1/rerank</span>
           <span class="chip">/metrics</span>
           <span class="chip green">POST /macflash/memory</span>
         </div>
@@ -1082,36 +1076,33 @@
 
       <div class="sup-card">
         <div class="sup-head">
-          <h3 data-i18n="s3Title">GGUF Sources &amp; Formats</h3>
-          <span class="sup-hint" data-i18n="s3Hint">Zero duplicate downloads</span>
+          <h3 data-i18n="s3Title">Single-Model Workflow</h3>
+          <span class="sup-hint" data-i18n="s3Hint">Two commands to start</span>
         </div>
-        <p class="sup-desc" data-i18n="s3Desc">Automatically discovers existing local models read-only without copying files, and resumes interrupted multi-shard downloads safely.</p>
+        <p class="sup-desc" data-i18n="s3Desc">Resumable multi-shard download into ~/.macflash/models, automatic default model detection, and strict pre-launch memory budget enforcement.</p>
         <div class="chips">
-          <span class="chip">~/.macflash/models</span>
-          <span class="chip blue">LM Studio Cache</span>
-          <span class="chip blue">Hugging Face Cache</span>
-          <span class="chip">--model-dir</span>
-          <span class="chip">Multi-Shard GGUF</span>
-          <span class="chip">mmproj Vision</span>
-          <span class="chip green">MTP-3 Auto-Detect</span>
-          <span class="chip">IQ2–Q8_0 / BF16</span>
+          <span class="chip green">./macflash pull</span>
+          <span class="chip green">./macflash serve</span>
+          <span class="chip">./macflash run</span>
+          <span class="chip">./macflash plan</span>
+          <span class="chip">./macflash bench</span>
+          <span class="chip">./macflash calibrate</span>
         </div>
       </div>
 
       <div class="sup-card">
         <div class="sup-head">
-          <h3 data-i18n="s4Title">Apple Silicon &amp; Interfaces</h3>
+          <h3 data-i18n="s4Title">Apple Silicon &amp; Packaging</h3>
           <span class="sup-hint">macOS 14+ arm64</span>
         </div>
-        <p class="sup-desc" data-i18n="s4Desc">Portable prebuilt binaries with zero external runtime dependencies, plus an embedded web console and native macOS menu bar monitor.</p>
+        <p class="sup-desc" data-i18n="s4Desc">Relocatable prebuilt binaries with zero external runtime dependencies, pure Python 3.9+ standard library CLI, and two-tier SSD prefix persistence.</p>
         <div class="chips">
           <span class="chip green">M1 – M6 Apple Silicon</span>
           <span class="chip">16 – 128 GB UMA</span>
           <span class="chip blue">Prebuilt tar.gz</span>
           <span class="chip blue">Homebrew macflash.rb</span>
           <span class="chip">Python 3.9+ Stdlib</span>
-          <span class="chip">Web Console /ui</span>
-          <span class="chip">SwiftUI Menu Bar</span>
+          <span class="chip">Built-in Web Chat /</span>
           <span class="chip">SSD .mfcache</span>
         </div>
       </div>
@@ -1150,7 +1141,7 @@
   <section id="architecture" class="reveal">
     <div class="sec-head">
       <div>
-        <h2 data-i18n="archTitle">Engine Architecture (Patch 1–14)</h2>
+        <h2 data-i18n="archTitle">Engine Architecture (Patch 1–15)</h2>
         <p class="sec-sub" data-i18n="archSub">Built directly on pinned llama.cpp + pure Python 3.9+ stdlib. No external runtime dependencies.</p>
       </div>
     </div>
@@ -1162,9 +1153,9 @@
         <p data-i18n="c1Desc">Streams cold MoE experts without polluting macOS page cache, adds 40+ arch cross-layer look-ahead prefetch and Metal 0-miss inline dispatch chaining, and generalizes Layer-First prefill to qwen4exp, qwen3moe, openai-moe, qwen35moe, and deepseek2.</p>
       </div>
       <div class="cap emerald">
-        <div class="cap-tag">PATCH 14 · ELASTIC MEMORY</div>
-        <h3 data-i18n="c2Title">98.8 ms Live Cache Shrinking</h3>
-        <p data-i18n="c2Desc">Compacts highest-CRF hot experts into head slots, spills RAM prefix states to SSD, and releases tail pages via madvise(MADV_FREE_REUSABLE). Driven by an AIMD hysteresis controller with strict OS reserve floors.</p>
+        <div class="cap-tag">PATCH 14–15 · ELASTIC MEMORY</div>
+        <h3 data-i18n="c2Title">98.8 ms Live Shrink &amp; 0.35 ms Full Grow</h3>
+        <p data-i18n="c2Desc">Compacts highest-CRF hot experts into head slots, spills RAM prefix states to SSD, and releases tail pages via madvise(MADV_FREE_REUSABLE). Patch 15 reserves full capacity lazily (3.12 GiB cold boot) and hot-grows to 5,885 MiB without restarting.</p>
       </div>
       <div class="cap">
         <div class="cap-tag">PATCH 13 · TWO-TIER CACHE</div>
@@ -1172,9 +1163,9 @@
         <p data-i18n="c3Desc">Spills cold or oversized prompt states (including hybrid recurrent checkpoints) to MFPC0002 .mfcache files with version &amp; MTP isolation. Restores 258 MiB states in 79.6 ms and re-indexes across restarts in 0.63 ms.</p>
       </div>
       <div class="cap emerald">
-        <div class="cap-tag">ZERO-DEP DAEMON · /UI &amp; API</div>
-        <h3 data-i18n="c4Title">Multi-Model OpenAI &amp; Anthropic Server</h3>
-        <p data-i18n="c4Desc">Auto-discovers local, LM Studio, and Hugging Face GGUFs. Serves /v1/chat/completions, /v1/messages (Claude Code), embeddings, rerank, embedded /ui console, and online MoE pin learning from /metrics.</p>
+        <div class="cap-tag">ZERO-CONFIG CLI · PARETO AUTO-QUANT</div>
+        <h3 data-i18n="c4Title">Single-Model Server &amp; Pareto Quant</h3>
+        <p data-i18n="c4Desc">Zero-hop llama-server serving OpenAI &amp; Anthropic /v1/messages directly. Pareto auto-quant defaults across 16–128 GB to UD-IQ4_XS (29.84 GiB) to maximize bandwidth, cache hit rate, and context headroom.</p>
       </div>
     </div>
   </section>
@@ -1210,19 +1201,19 @@ const COMMANDS = {
   release: `tar -xzf macflash-v0.2.0-darwin-arm64.tar.gz
 cd macflash-v0.2.0-darwin-arm64
 ./macflash doctor --strict
-./macflash pull qwen4-35b
-./macflash up              # Console: http://127.0.0.1:8000/ui`,
+./macflash pull            # Defaults to UD-IQ4_XS (29.84 GiB); override via qwen4-35b:QUANT
+./macflash serve           # OpenAI + Anthropic API + Patch 14–15 elastic guard`,
   claude: `export ANTHROPIC_BASE_URL=http://127.0.0.1:8000
-export ANTHROPIC_API_KEY=macflash
-# Connects directly to POST /v1/messages (SSE supported)`,
+export ANTHROPIC_API_KEY=local
+# Connects directly to llama-server POST /v1/messages (SSE supported)`,
   openai: `export OPENAI_BASE_URL=http://127.0.0.1:8000/v1
-export OPENAI_API_KEY=macflash
-# Supports /v1/chat/completions, /v1/embeddings, /v1/rerank`,
+export OPENAI_API_KEY=local
+# Model ID: qwen4-35b-a3b (/v1/chat/completions & /v1/responses)`,
   source: `git clone --depth 1 https://github.com/Miracleofwinds/macflash.git
 cd macflash
 ./macflash install --jobs 4
 ./macflash doctor --strict
-./macflash up`
+./macflash pull && ./macflash serve`
 };
 
 const PLANS = {
@@ -1253,6 +1244,16 @@ const PLANS = {
       zh: 'Patch 14 实测热缩：按 CRF 迁移 872 个热点专家，191 MiB 前缀缓存溢写 SSD，98.77 ms 净释放 3.93 GiB，贪心输出 100% 一致。'
     }
   },
+  32: {
+    ram: 32, os: 4.5, fixed: 4.7, moe: 14.0,
+    ctx: '256K', mtp: 'ON', measured: false,
+    place: { en: '12L pin + 9,408 MiB (floor 3,136)', zh: '12 层常驻 + 9,408 MiB（保底 3,136）' },
+    fp: { en: '4.5 GiB OS floor / ~12.9 GiB', zh: '4.5 GiB 预留 / ~12.9 GiB' },
+    note: {
+      en: 'Planner output for 32 GB Macs: 12 high-entropy layers pinned + 9.2 GiB dynamic cache (3,136 MiB physics floor).',
+      zh: '32 GB 机型自动规划：12 层高熵专家常驻 + 9,408 MiB 动态缓存（纯物理保底下限 3,136 MiB）。'
+    }
+  },
   36: {
     ram: 36, os: 4.5, fixed: 4.8, moe: 22.0,
     ctx: '256K', mtp: 'ON', measured: false,
@@ -1269,8 +1270,8 @@ const PLANS = {
     place: { en: '100% GPU resident', zh: '全部路由专家常驻 GPU' },
     fp: { en: '5.5 GiB OS floor', zh: '5.5 GiB 系统预留' },
     note: {
-      en: 'Planner output for 64 GB Macs: full residency with ample headroom for multi-model serving.',
-      zh: '64 GB 机型自动规划：全量常驻，且留有充足余量并发驻留多模型。'
+      en: 'Planner output for 64 GB Macs: 100% full GPU residency with massive memory headroom for macOS & 256K context.',
+      zh: '64 GB 机型自动规划：100% 全量常驻 GPU，为系统与 256K 长上下文留出充沛余量。'
     }
   }
 };
@@ -1279,24 +1280,26 @@ const BENCH_ROWS = {
   en: [
     ['Short completion', '20', 'Off', '21.9 tok/s', '27.3 tok/s', '7.93 GiB'],
     ['Code retrieval (2/2 needles)', '26,252', 'Off', '357.9 tok/s', '24.6 tok/s', '9.30 GiB'],
-    ['Warm daemon (OpenAI SSE)', '40', 'On', '37.6 tok/s', '34.9 tok/s', '9.19 GiB'],
+    ['Warm server (OpenAI SSE)', '40', 'On', '37.6 tok/s', '34.9 tok/s', '9.19 GiB'],
     ['256K capacity test (input only)', '257,710', 'Off', '301.1 tok/s', '—', '9.83 GiB'],
-    ['Patch 14 live hot shrink + spill', 'Live', 'Off', '98.77 ms shrink', '100% parity', '8.24 → 4.31 GiB']
+    ['Patch 14 live hot shrink + spill', 'Live', 'Off', '98.77 ms shrink', '100% parity', '8.24 → 4.31 GiB'],
+    ['Patch 15 reserved boot → full grow', 'Live', 'Off', '0.35 ms grow', '31.7 tok/s · exact', '3.12 → 7.38 GiB']
   ],
   zh: [
     ['短文本补全', '20', '关', '21.9 tok/s', '27.3 tok/s', '7.93 GiB'],
     ['代码检索（命中 2/2 标记）', '26,252', '关', '357.9 tok/s', '24.6 tok/s', '9.30 GiB'],
-    ['多模型常驻热请求（OpenAI SSE）', '40', '开', '37.6 tok/s', '34.9 tok/s', '9.19 GiB'],
+    ['服务端热请求（OpenAI SSE）', '40', '开', '37.6 tok/s', '34.9 tok/s', '9.19 GiB'],
     ['256K 窗口容量测试（仅验证输入）', '257,710', '关', '301.1 tok/s', '—', '9.83 GiB'],
-    ['Patch 14 不重启弹性热缩', '运行中', '关', '98.77 ms 释放', '100% 贪心一致', '8.24 → 4.31 GiB']
+    ['Patch 14 不重启弹性热缩', '运行中', '关', '98.77 ms 释放', '100% 贪心一致', '8.24 → 4.31 GiB'],
+    ['Patch 15 预留冷启 → 满血扩容', '运行中', '关', '0.35 ms 扩容', '31.7 tok/s · 一致', '3.12 → 7.38 GiB']
   ]
 };
 
 const I18N = {
   en: {
-    navPlanner: 'Memory Planner', navSupport: 'Support', navBench: 'Benchmarks', navArch: 'Architecture',
-    heroTitle: 'Run 32 GB MoE models on a 24 GB Mac.',
-    heroLead: 'Memory-first inference engine and zero-dependency multi-model server extending <strong>llama.cpp</strong>. Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong>, and elastically shrink cache memory in <strong>98.8 ms without restarting</strong>.',
+    navPlanner: 'Memory Planner', navSupport: 'Scope', navBench: 'Benchmarks', navArch: 'Architecture',
+    heroTitle: 'Run Qwen4-35B on a 24 GB Mac.',
+    heroLead: 'Dedicated memory-first Apple Silicon engine for <strong>Qwen4-35B-A3B</strong>, extending <strong>llama.cpp</strong>. Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong> directly, and elastically shrink cache memory in <strong>98.8 ms without restarting</strong>.',
     ctaDownload: 'Download v0.2.0 (arm64)', ctaRepo: 'View on GitHub', ctaBench: 'Full Benchmarks',
     tabRelease: 'Prebuilt Release', tabSource: 'From Source', copy: 'Copy', copied: 'Copied ✓',
     kpi1: '26.2K prompt prefill (M4 Pro)', kpi2: 'Warm decode w/ MTP-3', kpi3: 'Peak footprint (29.8 GiB model)', kpi4: 'Live shrink in 98.8 ms (Patch 14)',
@@ -1304,77 +1307,77 @@ const I18N = {
     plannerSub: 'Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB on disk).',
     shrinkBtn: 'Simulate Patch 14 Live Shrink', shrinkBtnOn: 'Shrunk -3.93 GiB · Click to Grow',
     plCtx: 'Context Window', plPlacement: 'Expert Placement', plFootprint: 'OS Reserve / Footprint',
-    supTitle: 'What’s Supported',
-    supSub: 'Out-of-the-box protocols, model architectures, local GGUF caches, and Apple Silicon platforms.',
-    s1Title: 'Models & MoE Architectures',
-    s1Hint: 'Click alias to copy pull',
-    s1Desc: 'Built-in hardware-matched pull aliases plus any Hugging Face GGUF repo. Patch 11 covers 40+ MoE archs; Patch 12 Layer-First covers qwen4exp, qwen3moe, openai-moe, qwen35moe, and deepseek2.',
+    supTitle: 'Focused Scope',
+    supSub: 'Laser-focused on making Qwen4-35B-A3B fast, lean, and zero-swap across Apple Silicon Macs.',
+    s1Title: 'Primary Model · Qwen4-35B-A3B',
+    s1Hint: 'Click to copy pull',
+    s1Desc: 'Optimized end-to-end for Qwen4-35B-A3B (qwen4exp: 30 DeltaNet + 10 QSA + 256×8 MoE + Engram). Defaults across all Macs (16–128 GB) to UD-IQ4_XS (29.84 GiB); override with qwen4-35b:QUANT. Other GGUFs run experimentally with a warning.',
     s2Title: 'APIs & Coding Clients',
-    s2Desc: 'Drop-in local server with strict capability routing (chat, vision, embedding, rerank) and live SSE streaming.',
-    s3Title: 'GGUF Sources & Formats',
-    s3Hint: 'Zero duplicate downloads',
-    s3Desc: 'Automatically discovers existing local models read-only without copying files, and resumes interrupted multi-shard downloads safely.',
-    s4Title: 'Apple Silicon & Interfaces',
-    s4Desc: 'Portable prebuilt binaries with zero external runtime dependencies, plus an embedded web console and native macOS menu bar monitor.',
+    s2Desc: 'Direct zero-hop llama-server serving OpenAI and Anthropic protocols with SSE streaming, built-in web chat, and live Patch 14–15 memory control.',
+    s3Title: 'Single-Model Workflow',
+    s3Hint: 'Two commands to start',
+    s3Desc: 'Resumable multi-shard download into ~/.macflash/models, automatic default model detection, and strict pre-launch memory budget enforcement.',
+    s4Title: 'Apple Silicon & Packaging',
+    s4Desc: 'Relocatable prebuilt binaries with zero external runtime dependencies, pure Python 3.9+ standard library CLI, and two-tier SSD prefix persistence.',
     benchTitle: 'Measured Performance',
     benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 context window · Q4_0 KV cache.',
     thWork: 'Workload', thTok: 'Prompt', thPP: 'Prefill', thTG: 'Decode', thPeak: 'Footprint',
     benchCaveat: 'Honest tradeoffs: cold-expert streaming read 20.45 GiB (26K run) and 64.73 GiB (257K run) directly from NVMe. The 257,710-token run establishes input capacity only (generation stopped after 8 steps without returning the 3 needles).',
-    archTitle: 'Engine Architecture (Patch 1–14)',
+    archTitle: 'Engine Architecture (Patch 1–15)',
     archSub: 'Built directly on pinned llama.cpp + pure Python 3.9+ stdlib. No external runtime dependencies.',
     c1Title: 'F_NOCACHE NVMe + Layer-First Prefill',
-    c1Desc: 'Streams cold MoE experts without polluting macOS page cache, adds 40+ arch cross-layer look-ahead prefetch and Metal 0-miss inline dispatch chaining, and generalizes Layer-First prefill to qwen4exp, qwen3moe, openai-moe, qwen35moe, and deepseek2.',
-    c2Title: '98.8 ms Live Cache Shrinking',
-    c2Desc: 'Compacts highest-CRF hot experts into head slots, spills RAM prefix states to SSD, and releases tail pages via madvise(MADV_FREE_REUSABLE). Driven by an AIMD hysteresis controller with strict OS reserve floors.',
+    c1Desc: 'Streams cold MoE experts and the 11 GiB Engram table without polluting macOS page cache, adds cross-layer async look-ahead prefetch, Metal 0-miss inline dispatch chaining, and Layer-First super-chunk prefill.',
+    c2Title: '98.8 ms Live Shrink & 0.35 ms Full Grow',
+    c2Desc: 'Compacts highest-CRF hot experts into head slots, spills RAM prefix states to SSD, and releases tail pages via madvise(MADV_FREE_REUSABLE). Patch 15 reserves full capacity lazily (3.12 GiB cold boot) and hot-grows to 5,885 MiB without restarting.',
     c3Title: 'Persistent SSD Prompt Cache',
     c3Desc: 'Spills cold or oversized prompt states (including hybrid recurrent checkpoints) to MFPC0002 .mfcache files with version & MTP isolation. Restores 258 MiB states in 79.6 ms and re-indexes across restarts in 0.63 ms.',
-    c4Title: 'Multi-Model OpenAI & Anthropic Server',
-    c4Desc: 'Auto-discovers local, LM Studio, and Hugging Face GGUFs. Serves /v1/chat/completions, /v1/messages (Claude Code), embeddings, rerank, embedded /ui console, and online MoE pin learning from /metrics.',
+    c4Title: 'Single-Model Server & Pareto Quant',
+    c4Desc: 'Zero-hop llama-server serving OpenAI & Anthropic /v1/messages directly. Pareto auto-quant defaults across 16–128 GB to UD-IQ4_XS (29.84 GiB) to maximize bandwidth, cache hit rate, and context headroom.',
     commTitle: 'Share Benchmarks & Report Issues',
-    commDesc: 'Tested MacFlash on another Mac (16–128 GB, M1–M6) or MoE model? Share your ./macflash bench numbers, suggest improvements, or report bugs directly on GitHub.',
+    commDesc: 'Tested Qwen4-35B-A3B on another Mac (16–128 GB, M1–M6)? Share your ./macflash bench numbers, suggest improvements, or report bugs directly on GitHub.',
     commBench: 'Submit Benchmark', commIssue: 'Report an Issue', commGuide: 'Contributing',
     badgeMeasured: 'Benchmarked on 24 GB M4 Pro', badgePlanner: 'Planner Output',
     legOs: 'OS Reserve', legFixed: 'Non-MoE + KV', legMoe: 'MoE Cache', legReclaimed: 'Reclaimed', legFree: 'Headroom'
   },
   zh: {
-    navPlanner: '内存规划', navSupport: '支持范围', navBench: '性能实测', navArch: '技术架构',
-    heroTitle: '在 24 GB Mac 上本地跑 32 GB 级 MoE。',
-    heroLead: '基于 <strong>llama.cpp</strong> 深度定制的 Apple Silicon 内存优先推理引擎与零依赖多模型服务。冷门专家经 <strong>F_NOCACHE NVMe</strong> 直读，原生支持 <strong>OpenAI + Anthropic /v1/messages</strong>，并可在内存吃紧时 <strong>98.8 ms 不重启热缩缓存</strong>。',
+    navPlanner: '内存规划', navSupport: '定位范围', navBench: '性能实测', navArch: '技术架构',
+    heroTitle: '在 24 GB Mac 上本地跑 Qwen4-35B。',
+    heroLead: '基于 <strong>llama.cpp</strong> 深度定制、专为 <strong>Qwen4-35B-A3B</strong> 打造的 Apple Silicon 内存优先推理引擎。冷门专家经 <strong>F_NOCACHE NVMe</strong> 直读，零跳直连 <strong>OpenAI + Anthropic /v1/messages</strong>，并可在内存吃紧时 <strong>98.8 ms 不重启热缩缓存</strong>。',
     ctaDownload: '下载 v0.2.0 预编译包 (arm64)', ctaRepo: '查看 GitHub', ctaBench: '完整实测报告',
     tabRelease: '预编译包', tabSource: '源码编译', copy: '复制', copied: '已复制 ✓',
-    kpi1: '26.2K 代码预填充（M4 Pro）', kpi2: '开启 MTP-3 常驻生成速度', kpi3: '峰值占用（模型磁盘 29.8 GiB）', kpi4: 'Patch 14 不重启热缩（98.8 ms）',
+    kpi1: '26.2K 代码预填充（M4 Pro）', kpi2: '开启 MTP-3 服务端生成速度', kpi3: '峰值占用（模型磁盘 29.8 GiB）', kpi4: 'Patch 14 不重启热缩（98.8 ms）',
     plannerTitle: '统一内存自动规划',
-    plannerSub: '以 Qwen4-35B-A3B UD-IQ4_XS（磁盘 29.84 GiB）为例的默认 balanced 规划。',
+    plannerSub: 'Qwen4-35B-A3B UD-IQ4_XS（磁盘 29.84 GiB）在各内存档位的默认 balanced 规划。',
     shrinkBtn: '模拟 Patch 14 实时热缩', shrinkBtnOn: '已释放 3.93 GiB · 点击恢复',
     plCtx: '上下文窗口', plPlacement: '专家分配策略', plFootprint: '系统预留 / 占用',
-    supTitle: '支持范围与生态',
-    supSub: '开箱即用的协议接口、MoE 架构、本地 GGUF 缓存发现与 Apple Silicon 交付形态。',
-    s1Title: '模型与 MoE 架构',
-    s1Hint: '点击别名复制 pull 命令',
-    s1Desc: '内置按硬件自动选量化的常用别名，并支持任意 Hugging Face GGUF 仓库。Patch 11 覆盖 40+ MoE 架构；Patch 12 Layer-First 支持 qwen4exp / qwen3moe / openai-moe / qwen35moe / deepseek2。',
+    supTitle: '聚焦定位',
+    supSub: '当前专注于把 Qwen4-35B-A3B 在 Apple Silicon 上的显存、速度与长上下文做到极致。',
+    s1Title: '核心专精 · Qwen4-35B-A3B',
+    s1Hint: '点击复制下载命令',
+    s1Desc: '围绕 Qwen4-35B-A3B（30 层 DeltaNet + 10 层 QSA + 256×8 MoE + Engram）端到端调优。全系列（16–128 GB）默认直选帕累托甜点量化 UD-IQ4_XS（29.84 GiB），可用 qwen4-35b:QUANT 手动覆盖；其他 GGUF 以实验模式运行并提示。',
     s2Title: 'API 协议与编程客户端',
-    s2Desc: '原生多协议路由（对话、视觉、向量、重排），支持 SSE 流式输出与运行时指标监控。',
-    s3Title: '本地模型发现与格式',
-    s3Hint: '零重复下载',
-    s3Desc: '只读自动发现本机已有模型缓存，支持多分片 GGUF、视觉 mmproj 引用计数与断点续传。',
-    s4Title: 'Apple Silicon 平台与交互',
-    s4Desc: '跨 M1–M6 通用预编译包与零依赖 Python 标准库，内置 /ui 网页控制台与原生 SwiftUI 菜单栏。',
+    s2Desc: '由 llama-server 零跳直出 OpenAI 与 Anthropic /v1/messages（直连 Claude Code），支持 SSE 流式输出、内置网页聊天与 Patch 14–15 运行时内存调控。',
+    s3Title: '极简单模型工作流',
+    s3Hint: '两条命令即刻运行',
+    s3Desc: '支持多分片断点续传下载至 ~/.macflash/models、自动定位默认模型，并在启动前严格校验本机内存预算。',
+    s4Title: 'Apple Silicon 与交付形态',
+    s4Desc: '跨 M1–M6 可重定位预编译包 + 纯 Python 3.9+ 标准库启动器，零外部运行时依赖，内置两级 SSD 前缀持久化。',
     benchTitle: '实机性能数据',
     benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 上下文窗口 · Q4_0 KV 缓存。',
     thWork: '测试场景', thTok: '输入 Token', thPP: '预填充', thTG: '生成速度', thPeak: '物理占用',
     benchCaveat: '客观权衡：26K 与 257K 测试中冷门专家直接从 SSD 分别读取了 20.45 GiB 与 64.73 GiB。257,710 token 测试仅验证输入容量（生成在 8 步后结束，未返回全部 3 个标记）。',
-    archTitle: '引擎架构（Patch 1–14）',
+    archTitle: '引擎架构（Patch 1–15）',
     archSub: '基于固定版本 llama.cpp + 纯 Python 3.9+ 标准库构建，无额外运行时依赖。',
     c1Title: 'F_NOCACHE SSD 流式读取 + Layer-First 预填充',
-    c1Desc: '绕过系统页缓存避免 Swap 抖动，跨层异步预取泛化至 40+ MoE 架构，Metal 端 0-Miss 内联查表减少同步，Layer-First 预填充支持 qwen4exp / qwen3moe / openai-moe / qwen35moe / deepseek2。',
-    c2Title: '98.8 ms 无重启弹性内存热缩',
-    c2Desc: '压力升高时按 CRF 热度将高频专家搬移至头部、前缀缓存溢写 SSD，并通过 madvise(MADV_FREE_REUSABLE) 即时归还尾部物理页，由 AIMD 双阈值控制器守护系统预留底线。',
+    c1Desc: '冷门专家与 11 GiB Engram 表绕过系统页缓存避免 Swap 抖动，结合跨层异步预取、Metal 端 0-Miss 内联查表与按层大块预填充大幅提速。',
+    c2Title: '98.8 ms 热缩与 0.35 ms 预留满血扩容',
+    c2Desc: '压力升高时按 CRF 热度迁移热点专家、前缀缓存溢写 SSD 并经 madvise(MADV_FREE_REUSABLE) 归还物理页；Patch 15 支持低内存冷启（3.12 GiB）零尖峰预留，空闲后 0.35 ms 无重启扩回 5,885 MiB 上限。',
     c3Title: '两级持久化 SSD 前缀缓存',
     c3Desc: '将冷前缀与混合循环状态溢写至 MFPC0002 .mfcache 文件，严格隔离模型版本与 MTP 开关。实测 79.6 ms 恢复 258 MiB 状态，重启后 0.63 ms 重建索引。',
-    c4Title: '零依赖多模型服务与 /ui 控制台',
-    c4Desc: '自动只读发现本地、LM Studio 与 HF 缓存 GGUF；原生提供 OpenAI、Anthropic /v1/messages（直连 Claude Code）、Embeddings、Rerank 与在线 MoE Pin 层自学习。',
+    c4Title: '单模型零跳服务与帕累托选型',
+    c4Desc: '直接启动 llama-server 提供 OpenAI / Anthropic 接口；帕累托选型全系列默认 UD-IQ4_XS（29.84 GiB），最大化显存带宽、缓存命中率与长上下文空间。',
     commTitle: '欢迎补充实测数据 & 提交问题',
-    commDesc: '如果你在其他 Apple Silicon 机型（16–128 GB，M1–M6）或其他 MoE 模型上跑过 MacFlash，欢迎提交 ./macflash bench 实测数据、提出改进建议或反馈 Bug。',
+    commDesc: '如果你在其他 Apple Silicon 机型（16–128 GB，M1–M6）上实测了 Qwen4-35B-A3B，欢迎提交 ./macflash bench 数据、提出改进建议或反馈 Bug。',
     commBench: '补充 Benchmark', commIssue: '提交 Issue', commGuide: '贡献指南',
     badgeMeasured: '24 GB M4 Pro 实机验证', badgePlanner: '自动规划推算',
     legOs: '系统预留', legFixed: '非 MoE + KV', legMoe: 'MoE 缓存', legReclaimed: '已即时归还', legFree: '剩余余量'

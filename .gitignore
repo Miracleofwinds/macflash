@@ -19,4 +19,3 @@ __pycache__/
 .DS_Store
 .vscode/
 .idea/
-packaging/macos-menubar/MacFlash.app/

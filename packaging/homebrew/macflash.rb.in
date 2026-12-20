@@ -1,5 +1,5 @@
 class Macflash < Formula
-  desc "Zero-config memory-first Apple Silicon MoE inference engine & multi-model server"
+  desc "Memory-first Apple Silicon inference engine dedicated to Qwen4-35B-A3B"
   homepage "https://github.com/Miracleofwinds/macflash"
   url "https://github.com/Miracleofwinds/macflash/releases/download/@TAG@/macflash-@TAG@-darwin-arm64.tar.gz"
   sha256 "@SHA256@"
@@ -17,11 +17,11 @@ class Macflash < Formula
 
   def caveats
     <<~EOS
-      Start the full-auto multi-model daemon (OpenAI + Anthropic + Dashboard):
-        macflash up
+      Download the Pareto sweet-spot quantization of Qwen4-35B-A3B for your Mac:
+        macflash pull
 
-      Pull a model with automatic hardware-matched quantization:
-        macflash pull qwen4-35b
+      Start the local OpenAI + Anthropic API server with live Patch 14 elastic memory guard:
+        macflash serve
     EOS
   end
 

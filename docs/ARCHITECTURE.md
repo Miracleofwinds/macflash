@@ -29,32 +29,30 @@ The [patch](../patches/macflash-llama-cpp.patch) targets [llama.cpp at fdbe493](
 | **Patch 11** | Universal Look-Ahead Prefetch + Online Auto-Gate | Shared MoE path (`40+` archs) | Generic speculative next-layer router hook inside `build_moe_ffn()` for all non-`qwen4exp` MoE models, plus sliding-window precision auto-gate (auto-pauses for 2048 lookups if precision `< 15%`). |
 | **Patch 12** | Generic Layer-First Prefill + Memory Safety Gate | `qwen4exp`, `qwen3moe`, `openai-moe`, `qwen35moe`, `deepseek2` | Promotes `llama_model::layer_first_cfg` + `build_layer_graph()`, adds fused `gate_up_exps` staging, supports `kv`, `kv-iswa`, `hybrid`, and `hybrid-idx` memory contexts, and guards transient memory via `hw.memsize` / `phys_footprint` before allocating. |
 | **Patch 13** | Two-Tier RAM+SSD `F_NOCACHE` Prefix Cache + `/metrics` | `llama-server` (all models) | Spills cold/oversized prompt states (including hybrid checkpoints) to `MFPC0002` `.mfcache` files via `F_NOCACHE` + `F_RDAHEAD=0` with strict `-cram 0` (0 MiB RAM / SSD-only) enforcement, `compat_hash` + draft/MTP compatibility validation across restarts, and Prometheus `/metrics` MoE telemetry. |
-| **Patch 14** | Dynamic Elastic MoE Cache + Algorithmic Eviction Control | Shared MoE path + `llama-server` + Daemon | Virtual-contiguous, physical-elastic MoE cache (`set_active_budget_mib()` via Apple Silicon `madvise(MADV_FREE_REUSABLE/MADV_FREE_REUSE)` on unified-memory Metal buffers) with **CRF-Guided Hot-Expert Compaction**, **Scan-Resistant Prefill Tail Admission** (`n_tokens > 4` CRF cap), live `POST /macflash/memory` RAM-spill & resize endpoint, and an **AIMD + Dual-Threshold Hysteresis** daemon controller (`DynamicMemoryController`) enforcing two hard floors (`os_reserve_gib` and `model_min_moe_mib >= 1024 MiB`). |
+| **Patch 14** | Dynamic Elastic MoE Cache + Algorithmic Eviction Control | Shared MoE path + `llama-server` + `ElasticMemoryGuard` | Virtual-contiguous, physical-elastic MoE cache (`set_active_budget_mib()` via Apple Silicon `madvise(MADV_FREE_REUSABLE/MADV_FREE_REUSE)` on unified-memory Metal buffers) with **CRF-Guided Hot-Expert Compaction**, **Scan-Resistant Prefill Tail Admission** (`n_tokens > 4` CRF cap), live `POST /macflash/memory` RAM-spill & resize endpoint, and a single-model AIMD + hysteresis guard (`ElasticMemoryGuard` inside `macflash serve`) enforcing two hard floors (`os_reserve_gib` and a pure-physics `20+ tok/s` Basic MoE floor: `3,584 MiB` on 24 GB / `3,136 MiB` on 32 GB Qwen4-35B). |
+| **Patch 15** | Elastic MoE Cache Reservation (`--moe-cache-initial-mib`) | Shared MoE path + `llama-server` + `planner.py` + `elastic.py` | Separates maximum virtual cache capacity (`--moe-cache-mib`, e.g. `5,888 MiB`) from initial active physical budget (`--moe-cache-initial-mib`, e.g. `4,416 MiB`). Skips full-buffer `memset` on lazy `vm_allocate()` Apple Silicon Metal shared buffers (zeroing only trailing zero/staging slices and scale banks, detaching unactivated tail slots from LRU, and parking them with `MADV_FREE_REUSABLE`). Eliminates boot-time physical memory spikes while allowing `ElasticMemoryGuard` to hot-grow up to the full reserved ceiling (`5,885 MiB` + `512 MiB` prefix cache) in `< 1 ms` without restarting or losing 256K sessions. |
 
 ---
 
-## 0. Unified MacFlash Core Architecture (`macflash_pkg/`)
+## 0. Lean Single-Model MacFlash Core Architecture (`macflash_pkg/`)
 
-The pure-stdlib Python daemon and CLI are structured into five composable core layers above a pluggable inference engine interface:
+The pure-stdlib Python CLI is structured into seven focused single-model modules optimized end-to-end for **Qwen4-35B-A3B** (zero reverse-proxy hop — `llama-server` directly serves OpenAI `/v1/*`, Anthropic `/v1/messages`, and built-in web chat `/`):
 
 ```text
-MacFlash Menu Bar / Web UI (/ui) / CLI
+MacFlash CLI (./macflash pull | plan | serve | run | calibrate | bench | doctor | install)
   │
   ▼
-OpenAI (/v1/*) + Anthropic (/v1/messages) API
+MacFlash Core (macflash_pkg/ — pure Python 3.9+ stdlib)
+  ├── cli.py           — Single-model launcher, default Qwen4 discovery, relocatable doctor --strict
+  ├── hardware.py      — Apple Silicon chip/RAM/Metal probe, vm_stat, vm_pressure_level, os_reserve_gib
+  ├── gguf.py          — Zero-dep GGUF v3 header inspector, multi-shard validator, auxiliary draft filter
+  ├── planner.py       — Qwen4-35B 16–128 GB memory-first planner, Roofline TPS estimator, Basic MoE floor
+  ├── pull.py          — Pareto Experience-First quant selector (defaults to UD-IQ4_XS) & resumable HF pull
+  ├── cache_manager.py — Version/MTP/KV-isolated SSD prompt cache namespaces (Patch 13 MFPC0002)
+  └── elastic.py       — Single-model Patch 14 live ElasticMemoryGuard (AIMD shrink/grow + backend floor latch)
   │
   ▼
-MacFlash Core (macflash_pkg/)
-  ├── Model Registry     (gguf.py, registry.py)       — shards, mmproj refcounting, content fingerprints, managed ownership
-  ├── Capability Router  (router.py)                  — strict model resolution (404 on unknown) & route-to-role validation (400 on mismatch)
-  ├── Hardware Planner   (hardware.py, planner.py)    — Long-Context-First UMA budget, MLA/QSA/GQA KV reservation, pressure shedding
-  ├── Memory Manager     (memory_manager.py)          — EnginePool shared UMA budget, atomic in-flight leases, wait-for-idle queueing, strict 503 admission guard
-  └── Cache Manager      (cache_manager.py)           — version/MTP-isolated SSD prompt cache namespaces & unbiased full-layer online MoE pin learning
-  │
-  ▼
-Engine Interface (engine.py: EngineBackend ABC)
-  ├── LlamaCppEngine     (MacFlash-patched llama.cpp Metal + F_NOCACHE SSD)
-  └── [Future] MLX / custom Metal backends
+Patched llama.cpp Engine (Metal + F_NOCACHE NVMe SSD, Patch 1–14)
 ```
 
 ---
