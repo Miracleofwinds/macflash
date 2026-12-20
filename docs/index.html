@@ -729,6 +729,130 @@
     line-height: 1.62;
   }
 
+  /* Supported Ecosystem Grid */
+  .support-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+  }
+  .sup-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 22px 24px;
+    box-shadow: var(--shadow-sm);
+    transition: transform .28s var(--spring), box-shadow .28s var(--ease), border-color .22s;
+  }
+  .sup-card:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-md);
+    border-color: var(--border-strong);
+  }
+  .sup-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .sup-head h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 660;
+    letter-spacing: -0.02em;
+  }
+  .sup-hint {
+    font-size: 11.5px;
+    color: var(--dim);
+    font-family: var(--mono);
+  }
+  .sup-desc {
+    margin: 0 0 14px;
+    font-size: 13.5px;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-family: var(--mono);
+    background: var(--surface-soft);
+    color: var(--ink);
+    border: 1px solid rgba(15, 23, 42, 0.06);
+    transition: transform .18s var(--spring), background .18s, border-color .18s, color .18s;
+  }
+  .chip.blue {
+    background: var(--blue-soft);
+    color: var(--blue);
+    border-color: rgba(0, 113, 227, 0.16);
+  }
+  .chip.green {
+    background: var(--green-soft);
+    color: var(--green);
+    border-color: rgba(5, 150, 105, 0.2);
+  }
+  button.chip {
+    cursor: pointer;
+  }
+  button.chip:hover {
+    transform: translateY(-1px);
+    background: #ffffff;
+    border-color: var(--border-strong);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+  }
+  button.chip:active { transform: scale(0.96); }
+  button.chip.copied {
+    background: var(--green-soft);
+    color: var(--green);
+    border-color: rgba(5, 150, 105, 0.35);
+  }
+
+  /* Community Callout */
+  .community-card {
+    background: linear-gradient(135deg, #ffffff 0%, #f5f8ff 100%);
+    border: 1px solid var(--border);
+    border-radius: 26px;
+    padding: 28px 30px;
+    box-shadow: var(--shadow-md);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    flex-wrap: wrap;
+    transition: box-shadow .28s var(--ease), border-color .22s;
+  }
+  .community-card:hover {
+    box-shadow: var(--shadow-lg);
+    border-color: var(--border-strong);
+  }
+  .community-copy {
+    max-width: 560px;
+  }
+  .community-copy h2 {
+    font-size: 22px;
+    margin-bottom: 6px;
+  }
+  .community-copy p {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .community-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
   /* Footer */
   footer {
     margin-top: 76px;
@@ -755,7 +879,7 @@
   @media (max-width: 760px) {
     .hero { padding-top: 52px; }
     .kpis, .plan-grid { grid-template-columns: repeat(2, 1fr); }
-    .cards-4 { grid-template-columns: 1fr; }
+    .cards-4, .support-grid { grid-template-columns: 1fr; }
     .nav-links a.hide-sm { display: none; }
     .panel { padding: 20px; border-radius: 22px; }
   }
@@ -786,6 +910,7 @@
     </a>
     <div class="nav-links">
       <a class="hide-sm" href="#planner" data-i18n="navPlanner">Memory Planner</a>
+      <a class="hide-sm" href="#support" data-i18n="navSupport">Support</a>
       <a class="hide-sm" href="#benchmarks" data-i18n="navBench">Benchmarks</a>
       <a class="hide-sm" href="#architecture" data-i18n="navArch">Architecture</a>
       <a href="https://github.com/Miracleofwinds/macflash" target="_blank" rel="noopener">GitHub</a>
@@ -798,7 +923,7 @@
   <header class="hero">
     <div class="eyebrow hero-anim" style="--d:0ms">
       <span class="eyebrow-pill"><span class="pulse-dot"></span>v0.2.0</span>
-      <span>Apple Silicon · macOS 14+ (M1–M4) · MIT</span>
+      <span>Apple Silicon · macOS 14+ (M1–M6) · MIT</span>
     </div>
 
     <h1 class="hero-anim" style="--d:80ms" data-i18n="heroTitle">Run 32 GB MoE models on a 24 GB Mac.</h1>
@@ -908,6 +1033,91 @@
     </div>
   </section>
 
+  <section id="support" class="reveal">
+    <div class="sec-head">
+      <div>
+        <h2 data-i18n="supTitle">What’s Supported</h2>
+        <p class="sec-sub" data-i18n="supSub">Out-of-the-box protocols, model architectures, local GGUF caches, and Apple Silicon platforms.</p>
+      </div>
+    </div>
+
+    <div class="support-grid">
+      <div class="sup-card">
+        <div class="sup-head">
+          <h3 data-i18n="s1Title">Models &amp; MoE Architectures</h3>
+          <span class="sup-hint" data-i18n="s1Hint">Click alias to copy pull</span>
+        </div>
+        <p class="sup-desc" data-i18n="s1Desc">Built-in hardware-matched pull aliases plus any Hugging Face GGUF repo. Patch 11 covers 40+ MoE archs; Patch 12 Layer-First covers qwen4exp, qwen3moe, openai-moe, qwen35moe, and deepseek2.</p>
+        <div class="chips" id="alias-chips">
+          <button type="button" class="chip green" data-pull="qwen4-35b">qwen4-35b ★</button>
+          <button type="button" class="chip" data-pull="qwen3-30b">qwen3-30b</button>
+          <button type="button" class="chip" data-pull="qwen3-235b">qwen3-235b</button>
+          <button type="button" class="chip" data-pull="qwen3.5-35b">qwen3.5-35b</button>
+          <button type="button" class="chip" data-pull="gpt-oss-20b">gpt-oss-20b</button>
+          <button type="button" class="chip" data-pull="gpt-oss-120b">gpt-oss-120b</button>
+          <button type="button" class="chip" data-pull="glm-4.5-air">glm-4.5-air</button>
+          <button type="button" class="chip" data-pull="bge-m3">bge-m3</button>
+          <span class="chip blue">QSA · MLA · GQA · VLM</span>
+        </div>
+      </div>
+
+      <div class="sup-card">
+        <div class="sup-head">
+          <h3 data-i18n="s2Title">APIs &amp; Coding Clients</h3>
+          <span class="sup-hint">127.0.0.1:8000</span>
+        </div>
+        <p class="sup-desc" data-i18n="s2Desc">Drop-in local server with strict capability routing (chat, vision, embedding, rerank) and live SSE streaming.</p>
+        <div class="chips">
+          <span class="chip blue">Claude Code</span>
+          <span class="chip blue">Cursor / OpenCode</span>
+          <span class="chip">/v1/messages</span>
+          <span class="chip">/v1/chat/completions</span>
+          <span class="chip">/v1/responses</span>
+          <span class="chip">/v1/embeddings</span>
+          <span class="chip">/v1/rerank</span>
+          <span class="chip">/metrics</span>
+          <span class="chip green">POST /macflash/memory</span>
+        </div>
+      </div>
+
+      <div class="sup-card">
+        <div class="sup-head">
+          <h3 data-i18n="s3Title">GGUF Sources &amp; Formats</h3>
+          <span class="sup-hint" data-i18n="s3Hint">Zero duplicate downloads</span>
+        </div>
+        <p class="sup-desc" data-i18n="s3Desc">Automatically discovers existing local models read-only without copying files, and resumes interrupted multi-shard downloads safely.</p>
+        <div class="chips">
+          <span class="chip">~/.macflash/models</span>
+          <span class="chip blue">LM Studio Cache</span>
+          <span class="chip blue">Hugging Face Cache</span>
+          <span class="chip">--model-dir</span>
+          <span class="chip">Multi-Shard GGUF</span>
+          <span class="chip">mmproj Vision</span>
+          <span class="chip green">MTP-3 Auto-Detect</span>
+          <span class="chip">IQ2–Q8_0 / BF16</span>
+        </div>
+      </div>
+
+      <div class="sup-card">
+        <div class="sup-head">
+          <h3 data-i18n="s4Title">Apple Silicon &amp; Interfaces</h3>
+          <span class="sup-hint">macOS 14+ arm64</span>
+        </div>
+        <p class="sup-desc" data-i18n="s4Desc">Portable prebuilt binaries with zero external runtime dependencies, plus an embedded web console and native macOS menu bar monitor.</p>
+        <div class="chips">
+          <span class="chip green">M1 – M6 Apple Silicon</span>
+          <span class="chip">16 – 128 GB UMA</span>
+          <span class="chip blue">Prebuilt tar.gz</span>
+          <span class="chip blue">Homebrew macflash.rb</span>
+          <span class="chip">Python 3.9+ Stdlib</span>
+          <span class="chip">Web Console /ui</span>
+          <span class="chip">SwiftUI Menu Bar</span>
+          <span class="chip">SSD .mfcache</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="benchmarks" class="reveal">
     <div class="sec-head">
       <div>
@@ -965,6 +1175,20 @@
         <div class="cap-tag">ZERO-DEP DAEMON · /UI &amp; API</div>
         <h3 data-i18n="c4Title">Multi-Model OpenAI &amp; Anthropic Server</h3>
         <p data-i18n="c4Desc">Auto-discovers local, LM Studio, and Hugging Face GGUFs. Serves /v1/chat/completions, /v1/messages (Claude Code), embeddings, rerank, embedded /ui console, and online MoE pin learning from /metrics.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="community" class="reveal">
+    <div class="community-card">
+      <div class="community-copy">
+        <h2 data-i18n="commTitle">Share Benchmarks &amp; Report Issues</h2>
+        <p data-i18n="commDesc">Tested MacFlash on another Mac (16–128 GB, M1–M6) or MoE model? Share your ./macflash bench numbers, suggest improvements, or report bugs directly on GitHub.</p>
+      </div>
+      <div class="community-actions">
+        <a class="btn primary" href="https://github.com/Miracleofwinds/macflash/issues/new?title=Benchmark%3A+%5BChip+%2F+RAM+%2F+Model%5D&body=**Hardware**%3A+e.g.+M4+%2F+M5+%2F+M6+%2C+16%2F24%2F36%2F64+GB%0A**Model+%26+Quant**%3A%0A**Command**%3A+%60.%2Fmacflash+bench+-n+256+%2Fpath%2Fto%2Fmodel.gguf%60%0A**Metrics**%3A+peak_phys+%2F+dSwap_peak+%2F+disk_rd+%2F+pp+%2F+tg%0A" target="_blank" rel="noopener" data-i18n="commBench">Submit Benchmark</a>
+        <a class="btn" href="https://github.com/Miracleofwinds/macflash/issues/new" target="_blank" rel="noopener" data-i18n="commIssue">Report an Issue</a>
+        <a class="btn" href="https://github.com/Miracleofwinds/macflash/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener" data-i18n="commGuide">Contributing</a>
       </div>
     </div>
   </section>
@@ -1070,7 +1294,7 @@ const BENCH_ROWS = {
 
 const I18N = {
   en: {
-    navPlanner: 'Memory Planner', navBench: 'Benchmarks', navArch: 'Architecture',
+    navPlanner: 'Memory Planner', navSupport: 'Support', navBench: 'Benchmarks', navArch: 'Architecture',
     heroTitle: 'Run 32 GB MoE models on a 24 GB Mac.',
     heroLead: 'Memory-first inference engine and zero-dependency multi-model server extending <strong>llama.cpp</strong>. Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong>, and elastically shrink cache memory in <strong>98.8 ms without restarting</strong>.',
     ctaDownload: 'Download v0.2.0 (arm64)', ctaRepo: 'View on GitHub', ctaBench: 'Full Benchmarks',
@@ -1080,6 +1304,18 @@ const I18N = {
     plannerSub: 'Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB on disk).',
     shrinkBtn: 'Simulate Patch 14 Live Shrink', shrinkBtnOn: 'Shrunk -3.93 GiB · Click to Grow',
     plCtx: 'Context Window', plPlacement: 'Expert Placement', plFootprint: 'OS Reserve / Footprint',
+    supTitle: 'What’s Supported',
+    supSub: 'Out-of-the-box protocols, model architectures, local GGUF caches, and Apple Silicon platforms.',
+    s1Title: 'Models & MoE Architectures',
+    s1Hint: 'Click alias to copy pull',
+    s1Desc: 'Built-in hardware-matched pull aliases plus any Hugging Face GGUF repo. Patch 11 covers 40+ MoE archs; Patch 12 Layer-First covers qwen4exp, qwen3moe, openai-moe, qwen35moe, and deepseek2.',
+    s2Title: 'APIs & Coding Clients',
+    s2Desc: 'Drop-in local server with strict capability routing (chat, vision, embedding, rerank) and live SSE streaming.',
+    s3Title: 'GGUF Sources & Formats',
+    s3Hint: 'Zero duplicate downloads',
+    s3Desc: 'Automatically discovers existing local models read-only without copying files, and resumes interrupted multi-shard downloads safely.',
+    s4Title: 'Apple Silicon & Interfaces',
+    s4Desc: 'Portable prebuilt binaries with zero external runtime dependencies, plus an embedded web console and native macOS menu bar monitor.',
     benchTitle: 'Measured Performance',
     benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 context window · Q4_0 KV cache.',
     thWork: 'Workload', thTok: 'Prompt', thPP: 'Prefill', thTG: 'Decode', thPeak: 'Footprint',
@@ -1094,11 +1330,14 @@ const I18N = {
     c3Desc: 'Spills cold or oversized prompt states (including hybrid recurrent checkpoints) to MFPC0002 .mfcache files with version & MTP isolation. Restores 258 MiB states in 79.6 ms and re-indexes across restarts in 0.63 ms.',
     c4Title: 'Multi-Model OpenAI & Anthropic Server',
     c4Desc: 'Auto-discovers local, LM Studio, and Hugging Face GGUFs. Serves /v1/chat/completions, /v1/messages (Claude Code), embeddings, rerank, embedded /ui console, and online MoE pin learning from /metrics.',
+    commTitle: 'Share Benchmarks & Report Issues',
+    commDesc: 'Tested MacFlash on another Mac (16–128 GB, M1–M6) or MoE model? Share your ./macflash bench numbers, suggest improvements, or report bugs directly on GitHub.',
+    commBench: 'Submit Benchmark', commIssue: 'Report an Issue', commGuide: 'Contributing',
     badgeMeasured: 'Benchmarked on 24 GB M4 Pro', badgePlanner: 'Planner Output',
     legOs: 'OS Reserve', legFixed: 'Non-MoE + KV', legMoe: 'MoE Cache', legReclaimed: 'Reclaimed', legFree: 'Headroom'
   },
   zh: {
-    navPlanner: '内存规划', navBench: '性能实测', navArch: '技术架构',
+    navPlanner: '内存规划', navSupport: '支持范围', navBench: '性能实测', navArch: '技术架构',
     heroTitle: '在 24 GB Mac 上本地跑 32 GB 级 MoE。',
     heroLead: '基于 <strong>llama.cpp</strong> 深度定制的 Apple Silicon 内存优先推理引擎与零依赖多模型服务。冷门专家经 <strong>F_NOCACHE NVMe</strong> 直读，原生支持 <strong>OpenAI + Anthropic /v1/messages</strong>，并可在内存吃紧时 <strong>98.8 ms 不重启热缩缓存</strong>。',
     ctaDownload: '下载 v0.2.0 预编译包 (arm64)', ctaRepo: '查看 GitHub', ctaBench: '完整实测报告',
@@ -1108,6 +1347,18 @@ const I18N = {
     plannerSub: '以 Qwen4-35B-A3B UD-IQ4_XS（磁盘 29.84 GiB）为例的默认 balanced 规划。',
     shrinkBtn: '模拟 Patch 14 实时热缩', shrinkBtnOn: '已释放 3.93 GiB · 点击恢复',
     plCtx: '上下文窗口', plPlacement: '专家分配策略', plFootprint: '系统预留 / 占用',
+    supTitle: '支持范围与生态',
+    supSub: '开箱即用的协议接口、MoE 架构、本地 GGUF 缓存发现与 Apple Silicon 交付形态。',
+    s1Title: '模型与 MoE 架构',
+    s1Hint: '点击别名复制 pull 命令',
+    s1Desc: '内置按硬件自动选量化的常用别名，并支持任意 Hugging Face GGUF 仓库。Patch 11 覆盖 40+ MoE 架构；Patch 12 Layer-First 支持 qwen4exp / qwen3moe / openai-moe / qwen35moe / deepseek2。',
+    s2Title: 'API 协议与编程客户端',
+    s2Desc: '原生多协议路由（对话、视觉、向量、重排），支持 SSE 流式输出与运行时指标监控。',
+    s3Title: '本地模型发现与格式',
+    s3Hint: '零重复下载',
+    s3Desc: '只读自动发现本机已有模型缓存，支持多分片 GGUF、视觉 mmproj 引用计数与断点续传。',
+    s4Title: 'Apple Silicon 平台与交互',
+    s4Desc: '跨 M1–M6 通用预编译包与零依赖 Python 标准库，内置 /ui 网页控制台与原生 SwiftUI 菜单栏。',
     benchTitle: '实机性能数据',
     benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 上下文窗口 · Q4_0 KV 缓存。',
     thWork: '测试场景', thTok: '输入 Token', thPP: '预填充', thTG: '生成速度', thPeak: '物理占用',
@@ -1122,6 +1373,9 @@ const I18N = {
     c3Desc: '将冷前缀与混合循环状态溢写至 MFPC0002 .mfcache 文件，严格隔离模型版本与 MTP 开关。实测 79.6 ms 恢复 258 MiB 状态，重启后 0.63 ms 重建索引。',
     c4Title: '零依赖多模型服务与 /ui 控制台',
     c4Desc: '自动只读发现本地、LM Studio 与 HF 缓存 GGUF；原生提供 OpenAI、Anthropic /v1/messages（直连 Claude Code）、Embeddings、Rerank 与在线 MoE Pin 层自学习。',
+    commTitle: '欢迎补充实测数据 & 提交问题',
+    commDesc: '如果你在其他 Apple Silicon 机型（16–128 GB，M1–M6）或其他 MoE 模型上跑过 MacFlash，欢迎提交 ./macflash bench 实测数据、提出改进建议或反馈 Bug。',
+    commBench: '补充 Benchmark', commIssue: '提交 Issue', commGuide: '贡献指南',
     badgeMeasured: '24 GB M4 Pro 实机验证', badgePlanner: '自动规划推算',
     legOs: '系统预留', legFixed: '非 MoE + KV', legMoe: 'MoE 缓存', legReclaimed: '已即时归还', legFree: '剩余余量'
   }
@@ -1334,6 +1588,25 @@ document.getElementById('shrink-btn').addEventListener('click', () => {
   if (currentRam !== 24) return;
   shrunk = !shrunk;
   renderPlanner(true);
+});
+
+document.querySelectorAll('#alias-chips button[data-pull]').forEach(btn => {
+  const orig = btn.textContent;
+  let timer = null;
+  btn.addEventListener('click', async () => {
+    const alias = btn.dataset.pull;
+    try {
+      await navigator.clipboard.writeText(`./macflash pull ${alias}`);
+      btn.textContent = I18N[lang].copied;
+      btn.classList.add('copied');
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        btn.textContent = orig;
+        btn.classList.remove('copied');
+        timer = null;
+      }, 1300);
+    } catch (_) {}
+  });
 });
 
 renderCode(false);
