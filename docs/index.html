@@ -497,12 +497,37 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-    margin-bottom: 22px;
+    margin-bottom: 14px;
+  }
+  .planner-subcontrols {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  .subcontrol-label {
+    font-size: 12px;
+    color: var(--muted);
+    font-family: var(--mono);
   }
   .ram-track button {
     font-family: var(--mono);
     font-size: 13px;
     padding: 7px 14px;
+  }
+  .mode-track {
+    background: var(--blue-soft);
+  }
+  .mode-track button {
+    font-size: 12px;
+    padding: 6px 12px;
+    color: #0369a1;
+  }
+  .mode-track button.active {
+    color: var(--blue);
+    font-weight: 600;
   }
   .state-track {
     background: var(--green-soft);
@@ -541,8 +566,7 @@
     min-width: 0;
   }
   .bar-os { background: #cbd5e1; }
-  .bar-fixed { background: var(--blue); }
-  .bar-moe { background: #10b981; }
+  .bar-phys { background: var(--blue); }
   .bar-reclaimed {
     background: repeating-linear-gradient(
       -45deg,
@@ -1001,19 +1025,27 @@
           <button type="button" data-ram="64">64 GB</button>
         </div>
 
+        <div class="pill-track mode-track" id="mode-tabs" role="group" aria-label="Text-Only or Vision mode">
+          <span class="pill-thumb" id="mode-thumb"></span>
+          <button type="button" data-mode="text" class="active" data-i18n="mdText">Text Only</button>
+          <button type="button" data-mode="vision" data-i18n="mdVision">Vision (+mmproj)</button>
+        </div>
+      </div>
+
+      <div class="planner-subcontrols">
+        <span class="subcontrol-label" id="elastic-hint" data-i18n="elasticHint">24 GB Text-Only measured Patch 14–15 states:</span>
         <div class="pill-track state-track" id="state-tabs" role="group" aria-label="Patch 14-15 elastic state">
           <span class="pill-thumb" id="state-thumb"></span>
           <button type="button" data-state="full" class="active" data-i18n="stFull">Full 5,885M</button>
           <button type="button" data-state="boot" data-i18n="stBoot">Boot 3.12G (P15)</button>
-          <button type="button" data-state="floor" data-i18n="stFloor">Floor 3,584M</button>
+          <button type="button" data-state="floor" data-i18n="stFloor">Floor 3,583M</button>
           <button type="button" data-state="extreme" data-i18n="stExtreme">Shrink -3.93G</button>
         </div>
       </div>
 
       <div class="bar-track" id="bar-track" aria-hidden="true">
         <div class="bar-seg bar-os" id="b-os"></div>
-        <div class="bar-seg bar-fixed" id="b-fixed"></div>
-        <div class="bar-seg bar-moe" id="b-moe"></div>
+        <div class="bar-seg bar-phys" id="b-phys"></div>
         <div class="bar-seg bar-reclaimed" id="b-reclaimed"></div>
       </div>
 
@@ -1025,7 +1057,7 @@
           <div class="plan-v" id="pv-ctx">256K · UD-IQ4_XS</div>
         </div>
         <div class="plan-item" id="pi-place">
-          <div class="plan-k" data-i18n="plPlacement">Expert Placement</div>
+          <div class="plan-k" data-i18n="plPlacement">Logical MoE Cache</div>
           <div class="plan-v" id="pv-place">8L pin + 5,888 MiB</div>
         </div>
         <div class="plan-item" id="pi-floor">
@@ -1033,8 +1065,8 @@
           <div class="plan-v" id="pv-floor">3,584 MiB · ON</div>
         </div>
         <div class="plan-item" id="pi-fp">
-          <div class="plan-k" data-i18n="plFootprint">OS Reserve / Footprint</div>
-          <div class="plan-v" id="pv-fp">4.0 GiB / 9.30 GiB</div>
+          <div class="plan-k" data-i18n="plFootprint">Actual / Est. Footprint</div>
+          <div class="plan-v" id="pv-fp">7.38–9.30 GiB</div>
         </div>
       </div>
 
@@ -1143,7 +1175,7 @@
     <div class="io-grid">
       <div class="io-card">
         <strong data-i18n="ioReadTitle">NVMe Reads · Zero TBW Wear</strong>
-        <span data-i18n="ioReadDesc">Cold MoE &amp; Engram streaming is 100% read-only F_NOCACHE: 20.45 GiB on 26K (-94.5% vs pre-Layer-First 375.38 GiB) and 64.73 GiB on 257K. 36 GB+ Macs keep 100% of routed experts on GPU (0 inference reads).</span>
+        <span data-i18n="ioReadDesc">Cold MoE &amp; Engram streaming is 100% read-only F_NOCACHE: 20.45 GiB on 26K (-94.5% vs pre-Layer-First 375.38 GiB) and 64.73 GiB on 257K. 36 GB Text-Only and 64 GB+ Vision Macs keep 100% of routed experts on GPU (0 inference reads).</span>
       </div>
       <div class="io-card">
         <strong data-i18n="ioWriteTitle">NVMe Writes · Minimal &amp; Optional</strong>
@@ -1236,101 +1268,160 @@ cd macflash
 
 const ELASTIC_24 = {
   full: {
-    fixed: 2.6, moe: 5.75, reserved: 0,
+    phys: 7.38, delta: 0, deltaMib: 0,
     highlight: false,
-    place: { en: '8L pin + 5,885 MiB', zh: '8 层常驻 + 5,885 MiB' },
-    floor: { en: '3,584 MiB · MTP-3 ON', zh: '保底 3,584 MiB · MTP-3 开' },
-    fp: { en: '4.0G OS / 9.30G peak', zh: '4.0G 预留 / 9.30G 峰值' },
-    legResKey: 'legReserved',
+    physKey: 'legPhys', deltaKey: 'legDeferred',
+    place: { en: '8L pin + 5,885 / 5,885 MiB', zh: '8 层常驻 + 5,885 / 5,885 MiB' },
+    floor: { en: 'Floor 3,584 MiB · MTP-3 ON', zh: '保底 3,584 MiB · MTP-3 开' },
+    fp: { en: '7.38 GiB warm (9.30G 26K)', zh: '7.38 GiB 稳态 (26K 9.30G)' },
     note: {
-      en: 'Measured on 24 GB M4 Pro: 358 tok/s 26K prefill, 31.7–34.9 tok/s warm decode, 9.19–9.30 GiB peak footprint.',
-      zh: '24 GB M4 Pro 实测：26K 预填充 358 tok/s，热解码 31.7–34.9 tok/s，峰值占用 9.19–9.30 GiB。'
+      en: 'Measured on 24 GB M4 Pro (Text Only): 7.38 GiB Patch 15 full ceiling (31.72 tok/s), 9.19–9.30 GiB peak on 26K/MTP-3 runs (358 tok/s pp, 34.9 tok/s tg).',
+      zh: '24 GB M4 Pro 纯文本实测：Patch 15 满血上限物理占用 7.38 GiB（31.72 tok/s），26K / MTP-3 压测峰值 9.19–9.30 GiB（预填充 358 tok/s，热生成 34.9 tok/s）。'
     }
   },
   boot: {
-    fixed: 1.62, moe: 1.50, reserved: 4.26,
+    phys: 3.12, delta: 4.26, deltaMib: 4360,
     highlight: true,
-    place: { en: '4,413 / 5,885 MiB (lazy)', zh: '4,413 / 5,885 MiB (预留)' },
-    floor: { en: '3.12 GiB boot · 0.35 ms grow', zh: '3.12 GiB 冷启 · 0.35 ms 扩容' },
-    fp: { en: '3.12 GiB boot / 6.75 GiB run', zh: '3.12 GiB 冷启 / 6.75 GiB 运行' },
-    legResKey: 'legReserved',
+    physKey: 'legBootPhys', deltaKey: 'legDeferred',
+    place: { en: '4,413 active / 5,885 MiB cap', zh: '逻辑激活 4,413 / 5,885 MiB 上限' },
+    floor: { en: 'Demand-paged · 0.35 ms grow', zh: '按需分页 · 0.35 ms 满血扩容' },
+    fp: { en: '3.12 GiB boot → 6.75 GiB run', zh: '3.12 GiB 冷启 → 6.75 GiB 活跃' },
     note: {
-      en: 'Patch 15 live reservation (--moe-cache-initial-mib 4416): zero boot spike at 3.12 GiB, 24.88 tok/s initial run, then 0.57 ms + 0.35 ms zero-restart grow to full 5,885 MiB (31.72 tok/s, 100% greedy parity).',
-      zh: 'Patch 15 预留模式（--moe-cache-initial-mib 4416）：3.12 GiB 零尖峰冷启、初跑 24.88 tok/s，空闲后 0.57 ms + 0.35 ms 无重启扩回 5,885 MiB 满血上限（31.72 tok/s，100% 贪心一致）。'
+      en: 'Patch 15 lazy reservation (--moe-cache-initial-mib 4416): logical active cap is 4,413 / 5,885 MiB, while actual boot phys_footprint is only 3.12 GiB (demand-paged, zero boot spike; rises to 6.75 GiB in active run at 24.88 tok/s, then 0.57 + 0.35 ms grow to 5,885 MiB).',
+      zh: 'Patch 15 惰性预留（--moe-cache-initial-mib 4416）：逻辑激活容量为 4,413 / 5,885 MiB，但因按需分页不提前 memset，实际冷启物理占用仅 3.12 GiB（零启动尖峰；进入推理后升至 6.75 GiB / 24.88 tok/s，空闲后 0.57 + 0.35 ms 扩回 5,885 MiB）。'
     }
   },
   floor: {
-    fixed: 2.44, moe: 3.50, reserved: 2.25,
+    phys: 5.94, delta: 0.81, deltaMib: 830.4,
     highlight: true,
-    place: { en: '8L pin + 3,583 MiB (floor)', zh: '8 层常驻 + 3,583 MiB (保底)' },
+    physKey: 'legPhys', deltaKey: 'legStepReclaimed',
+    place: { en: '3,583 active / 5,885 MiB cap', zh: '逻辑激活 3,583 / 5,885 MiB 上限' },
     floor: { en: '18.2 ms shrink · 27.8 tok/s', zh: '18.2 ms 热缩 · 27.8 tok/s' },
-    fp: { en: '5.94 GiB (-830 MiB)', zh: '5.94 GiB (释放 830 MiB)' },
-    legResKey: 'legReclaimed',
+    fp: { en: '5.94 GiB (-830.4 MiB step)', zh: '5.94 GiB (本次释放 830.4 MiB)' },
     note: {
-      en: 'Patch 14 calibrated Basic Floor (20+ tok/s Zipf floor): compacted 379 hot experts in 18.20 ms, dropped footprint to 5.94 GiB while sustaining 27.83 tok/s with 100% greedy parity.',
-      zh: 'Patch 14 校准保底下限（20+ tok/s Zipf 保底）：18.20 ms 迁移 379 个热点专家，占用压至 5.94 GiB 同时保持 27.83 tok/s 生成速度与 100% 贪心一致。'
+      en: 'Patch 15 Phase 1 → 2 (4,413 → 3,583 MiB Basic Floor): actual phys_footprint dropped from 6.75 GiB to 5.94 GiB — releasing 830.4 MiB (0.81 GiB) of physical RAM in 18.20 ms (379 experts compacted, 27.83 tok/s, 100% greedy parity; logical cache stays 2,302 MiB below the 5,885 MiB reserved ceiling).',
+      zh: 'Patch 15 阶段 1 → 2（4,413 → 3,583 MiB 保底下限）：实际物理占用由 6.75 GiB 降至 5.94 GiB，本次 18.20 ms 实测归还物理内存 830.4 MiB（0.81 GiB），迁移 379 个热点专家并保持 27.83 tok/s 与 100% 贪心一致（逻辑缓存距 5,885 MiB 预留上限低 2,302 MiB）。'
     }
   },
   extreme: {
-    fixed: 2.31, moe: 2.00, reserved: 3.93,
+    phys: 4.31, delta: 3.93, deltaMib: 4029.3,
     highlight: true,
-    place: { en: '8L pin + 2,047 MiB (hot)', zh: '8 层常驻 + 2,047 MiB (极限)' },
+    physKey: 'legPhys', deltaKey: 'legStepReclaimed',
+    place: { en: '2,047 active / 5,885 MiB cap', zh: '逻辑激活 2,047 / 5,885 MiB 上限' },
     floor: { en: '98.8 ms · 872 compacted', zh: '98.8 ms · 迁移 872 专家' },
-    fp: { en: '4.31 GiB (-3.93 GiB)', zh: '4.31 GiB (释放 3.93 GiB)' },
-    legResKey: 'legReclaimed',
+    fp: { en: '4.31 GiB (-3.93 GiB step)', zh: '4.31 GiB (本次释放 3.93 GiB)' },
     note: {
-      en: 'Patch 14 extreme live shrink: compacted 872 CRF hot experts, spilled 191 MiB prefix cache to SSD, reclaimed 3.93 GiB in 98.77 ms, and grew back in 0.51 ms with 100% exact greedy parity.',
-      zh: 'Patch 14 极限实时热缩：按 CRF 迁移 872 个热点专家，191 MiB 前缀缓存溢写 SSD，98.77 ms 净释放 3.93 GiB，压力缓解后 0.51 ms 恢复，贪心输出 100% 一致。'
+      en: 'Patch 14 Phase 1 → 2 (5,885 → 2,047 MiB + 191 MiB prefix → SSD): actual phys_footprint dropped from 8.24 GiB to 4.31 GiB — releasing 4,029.3 MiB (3.93 GiB) of physical RAM in 98.77 ms (872 CRF experts compacted, 0.51 ms grow back, 100% greedy parity).',
+      zh: 'Patch 14 阶段 1 → 2（5,885 → 2,047 MiB + 191 MiB 前缀溢写 SSD）：实际物理占用由 8.24 GiB 降至 4.31 GiB，本次 98.77 ms 实测归还物理内存 4,029.3 MiB（3.93 GiB），迁移 872 个热点专家，0.51 ms 弹性恢复且 100% 贪心一致。'
     }
   }
 };
 
 const PLANS = {
-  16: {
-    ram: 16, os: 3.25, fixed: 1.80, moe: 3.56,
-    ctx: '64K · UD-IQ4_XS', measured: false,
-    place: { en: '5L pin + 3,648 MiB', zh: '5 层常驻 + 3,648 MiB' },
-    floor: { en: '2,496 MiB · MTP-3 OFF', zh: '保底 2,496 MiB · MTP-3 关' },
-    fp: { en: '3.25G OS floor', zh: '3.25G 系统预留' },
-    note: {
-      en: 'Planner output for 16 GB unified memory (64K context, 2,496 MiB Basic Floor; not yet hardware-benchmarked).',
-      zh: '16 GB 统一内存自动规划（64K 上下文、2,496 MiB 保底下限；尚未做 16 GB 实机测试）。'
+  text: {
+    16: {
+      ram: 16, os: 3.25, phys: 5.03,
+      ctx: '64K · Text Only', measured: false,
+      place: { en: '5L pin + 3,648 MiB', zh: '5 层常驻 + 3,648 MiB' },
+      floor: { en: 'Floor 2,496 MiB · MTP-3 OFF', zh: '保底 2,496 MiB · MTP-3 关' },
+      fp: { en: '~5.03 GiB est (3.25G OS)', zh: '估算 ~5.03 GiB (预留 3.25G)' },
+      note: {
+        en: 'Text-Only planner output for 16 GB unified memory (no mmproj loaded; not yet hardware-benchmarked).',
+        zh: '16 GB 纯文本自动规划（未加载视觉 mmproj；尚未做 16 GB 实机测试）。'
+      }
+    },
+    24: {
+      ram: 24, os: 4.0, ctx: '256K · Text Only', measured: true
+    },
+    32: {
+      ram: 32, os: 4.5, phys: 12.87,
+      ctx: '256K · Text Only', measured: false,
+      place: { en: '12L pin + 9,408 MiB', zh: '12 层常驻 + 9,408 MiB' },
+      floor: { en: 'Floor 3,136 MiB · MTP-3 ON', zh: '保底 3,136 MiB · MTP-3 开' },
+      fp: { en: '~12.87 GiB est (4.5G OS)', zh: '估算 ~12.87 GiB (预留 4.5G)' },
+      note: {
+        en: 'Text-Only planner output for 32 GB Macs: 12 high-entropy layers pinned + 9,408 MiB dynamic cache (3,136 MiB physics Basic Floor).',
+        zh: '32 GB 纯文本自动规划：12 层高熵专家常驻 + 9,408 MiB 弹性缓存（纯物理保底下限 3,136 MiB）。'
+      }
+    },
+    36: {
+      ram: 36, os: 4.5, phys: 14.66,
+      ctx: '256K · Text Only', measured: false,
+      place: { en: '100% GPU resident', zh: '100% 路由专家常驻 GPU' },
+      floor: { en: 'No offload · MTP-3 ON', zh: '全常驻 · MTP-3 开' },
+      fp: { en: '~14.66 GiB est (4.5G OS)', zh: '估算 ~14.66 GiB (预留 4.5G)' },
+      note: {
+        en: 'Text-Only planner output for 36 GB Macs: 100% routed experts resident on GPU with zero inference reads (switch to Vision above to see the +mmproj plan).',
+        zh: '36 GB 纯文本自动规划：100% 路由专家常驻 GPU，推理零读盘（点击上方「含视觉 (+mmproj)」查看默认带视觉组件的规划）。'
+      }
+    },
+    64: {
+      ram: 64, os: 5.5, phys: 14.66,
+      ctx: '256K · Text Only', measured: false,
+      place: { en: '100% GPU resident', zh: '100% 路由专家常驻 GPU' },
+      floor: { en: 'No offload · MTP-3 ON', zh: '全常驻 · MTP-3 开' },
+      fp: { en: '~14.66 GiB est (5.5G OS)', zh: '估算 ~14.66 GiB (预留 5.5G)' },
+      note: {
+        en: 'Text-Only planner output for 64–128 GB Macs: 100% full GPU residency with massive headroom for macOS & 256K context.',
+        zh: '64–128 GB 纯文本自动规划：100% 全量常驻 GPU，为系统与 256K 长上下文留出充沛余量。'
+      }
     }
   },
-  24: {
-    ram: 24, os: 4.0, ctx: '256K · UD-IQ4_XS', measured: true
-  },
-  32: {
-    ram: 32, os: 4.5, fixed: 3.70, moe: 9.19,
-    ctx: '256K · UD-IQ4_XS', measured: false,
-    place: { en: '12L pin + 9,408 MiB', zh: '12 层常驻 + 9,408 MiB' },
-    floor: { en: '3,136 MiB · MTP-3 ON', zh: '保底 3,136 MiB · MTP-3 开' },
-    fp: { en: '4.5G OS / ~12.9G est', zh: '4.5G 预留 / ~12.9G 估算' },
-    note: {
-      en: 'Planner output for 32 GB Macs: 12 high-entropy layers pinned + 9,408 MiB elastic cache (3,136 MiB physics Basic Floor).',
-      zh: '32 GB 机型自动规划：12 层高熵专家常驻 + 9,408 MiB 弹性缓存（纯物理保底下限 3,136 MiB）。'
-    }
-  },
-  36: {
-    ram: 36, os: 4.5, fixed: 3.80, moe: 16.6,
-    ctx: '256K · UD-IQ4_XS', measured: false,
-    place: { en: '100% GPU resident', zh: '100% 路由专家常驻 GPU' },
-    floor: { en: 'No offload · MTP-3 ON', zh: '全常驻 · MTP-3 开' },
-    fp: { en: '4.5G OS floor', zh: '4.5G 系统预留' },
-    note: {
-      en: 'Planner output for 36 GB Macs: 100% routed experts resident on GPU with zero inference disk reads.',
-      zh: '36 GB 机型自动规划：100% 路由专家常驻 GPU，推理阶段零磁盘读取。'
-    }
-  },
-  64: {
-    ram: 64, os: 5.5, fixed: 3.80, moe: 16.6,
-    ctx: '256K · UD-IQ4_XS', measured: false,
-    place: { en: '100% GPU resident', zh: '100% 路由专家常驻 GPU' },
-    floor: { en: 'No offload · MTP-3 ON', zh: '全常驻 · MTP-3 开' },
-    fp: { en: '5.5G OS floor', zh: '5.5G 系统预留' },
-    note: {
-      en: 'Planner output for 64–128 GB Macs: full GPU residency with massive headroom for macOS & 256K context.',
-      zh: '64–128 GB 机型自动规划：全量常驻 GPU，为系统与 256K 长上下文留出充沛余量。'
+  vision: {
+    16: {
+      ram: 16, os: 3.25, phys: 5.47,
+      ctx: '64K · Vision (+mmproj)', measured: false,
+      place: { en: '4L pin + 3,200 MiB', zh: '4 层常驻 + 3,200 MiB' },
+      floor: { en: 'Floor 2,240 MiB · MTP-3 OFF', zh: '保底 2,240 MiB · MTP-3 关' },
+      fp: { en: '~5.47 GiB est (+mmproj)', zh: '估算 ~5.47 GiB (含视觉)' },
+      note: {
+        en: 'Default pull with ~900 MiB vision projector (mmproj) on 16 GB: reserves vision budget cleanly, placing 4 pinned layers + 3,200 MiB MoE cache.',
+        zh: '16 GB 默认包含 ~900 MiB 视觉投影（mmproj）的自动规划：为视觉编码器留出预算后，分配 4 层常驻 + 3,200 MiB MoE 缓存。'
+      }
+    },
+    24: {
+      ram: 24, os: 4.0, phys: 9.88,
+      ctx: '256K · Vision (+mmproj)', measured: false,
+      place: { en: '7L pin + 5,440 MiB', zh: '7 层常驻 + 5,440 MiB' },
+      floor: { en: 'Floor 3,648 MiB · MTP-3 ON', zh: '保底 3,648 MiB · MTP-3 开' },
+      fp: { en: '~9.88 GiB est (+mmproj)', zh: '估算 ~9.88 GiB (含视觉)' },
+      note: {
+        en: 'Default pull with ~900 MiB mmproj on 24 GB: automatically adjusts to 7 pinned layers + 5,440 MiB cache (3,648 MiB Basic Floor) while keeping full 256K + MTP-3. Switch to Text Only to preview measured M4 Pro elastic states.',
+        zh: '24 GB 默认含 ~900 MiB 视觉组件时的自动规划：自动调整为 7 层常驻 + 5,440 MiB 缓存（保底 3,648 MiB），依然保留完整 256K 与 MTP-3。切回「纯文本」可演练 M4 Pro 实测弹性状态。'
+      }
+    },
+    32: {
+      ram: 32, os: 4.5, phys: 12.88,
+      ctx: '256K · Vision (+mmproj)', measured: false,
+      place: { en: '12L pin + 8,512 MiB', zh: '12 层常驻 + 8,512 MiB' },
+      floor: { en: 'Floor 3,136 MiB · MTP-3 ON', zh: '保底 3,136 MiB · MTP-3 开' },
+      fp: { en: '~12.88 GiB est (+mmproj)', zh: '估算 ~12.88 GiB (含视觉)' },
+      note: {
+        en: 'Default pull with mmproj on 32 GB: 12 high-entropy layers pinned + 8,512 MiB dynamic cache (3,136 MiB Basic Floor).',
+        zh: '32 GB 含视觉组件自动规划：12 层常驻 + 8,512 MiB 动态缓存（保底下限 3,136 MiB）。'
+      }
+    },
+    36: {
+      ram: 36, os: 4.5, phys: 15.44,
+      ctx: '256K · Vision (+mmproj)', measured: false,
+      place: { en: '12L pin + 11,136 MiB', zh: '12 层常驻 + 11,136 MiB' },
+      floor: { en: 'Floor 3,136 MiB · MTP-3 ON', zh: '保底 3,136 MiB · MTP-3 开' },
+      fp: { en: '~15.44 GiB est (+mmproj)', zh: '估算 ~15.44 GiB (含视觉)' },
+      note: {
+        en: 'With ~900 MiB mmproj loaded on 36 GB, Metal budget stays safely under target via 12 pinned layers + 11,136 MiB cache (~96% MoE resident) instead of forcing full GPU residency.',
+        zh: '36 GB 加载 ~900 MiB 视觉组件后，为守住 Metal 安全上限会自动采用 12 层常驻 + 11,136 MiB 缓存（近全量常驻，避免顶满显存）；纯文本模式下 36 GB 即可 100% 常驻。'
+      }
+    },
+    64: {
+      ram: 64, os: 5.5, phys: 15.54,
+      ctx: '256K · Vision (+mmproj)', measured: false,
+      place: { en: '100% GPU resident', zh: '100% 路由专家常驻 GPU' },
+      floor: { en: 'No offload · MTP-3 ON', zh: '全常驻 · MTP-3 开' },
+      fp: { en: '~15.54 GiB est (+mmproj)', zh: '估算 ~15.54 GiB (含视觉)' },
+      note: {
+        en: '64–128 GB Macs with Vision (+mmproj): 100% routed experts + vision projector fully resident on GPU with zero inference disk reads.',
+        zh: '64–128 GB 含视觉组件自动规划：路由专家与视觉投影 100% 全量常驻 GPU，推理阶段零磁盘读取。'
+      }
     }
   }
 };
@@ -1363,9 +1454,11 @@ const I18N = {
     tabRelease: 'Prebuilt Release', tabSource: 'From Source', copy: 'Copy', copied: 'Copied ✓',
     kpi1: '26.2K prompt prefill (M4 Pro)', kpi2: 'Warm server decode w/ MTP-3', kpi3: 'Patch 15 cold boot → 0.35 ms grow', kpi4: 'Patch 14 live shrink in 98.8 ms',
     plannerTitle: 'Unified Memory Auto-Planner & Elastic Lifecycle',
-    plannerSub: 'Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB). Switch 24 GB elastic states to preview Patch 14–15.',
-    stFull: 'Full 5,885M', stBoot: 'Boot 3.12G (P15)', stFloor: 'Floor 3,584M', stExtreme: 'Shrink -3.93G',
-    plCtx: 'Context / Quant', plPlacement: 'Expert Placement', plFloor: 'Basic Floor / MTP-3', plFootprint: 'OS Reserve / Footprint',
+    plannerSub: 'Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB). Toggle Text Only vs. Vision (+mmproj) and 24 GB Patch 14–15 states.',
+    mdText: 'Text Only', mdVision: 'Vision (+mmproj)',
+    elasticHint: '24 GB Text-Only measured Patch 14–15 states:',
+    stFull: 'Full 5,885M', stBoot: 'Boot 3.12G (P15)', stFloor: 'Floor 3,583M', stExtreme: 'Shrink -3.93G',
+    plCtx: 'Context / Mode', plPlacement: 'Logical MoE Cache', plFloor: 'Basic Floor / Step', plFootprint: 'Actual / Est. Phys',
     supTitle: 'Focused Scope',
     supSub: 'Laser-focused on making Qwen4-35B-A3B fast, lean, and zero-swap across 16–128 GB Apple Silicon Macs.',
     s1Title: 'Dedicated Model · Qwen4-35B-A3B',
@@ -1382,7 +1475,7 @@ const I18N = {
     benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 context window · Q4_0 KV cache.',
     thWork: 'Workload', thTok: 'Prompt', thPP: 'Prefill / Latency', thTG: 'Decode / Parity', thPeak: 'Footprint',
     ioReadTitle: 'NVMe Reads · Zero TBW Wear',
-    ioReadDesc: 'Cold MoE & Engram streaming is 100% read-only F_NOCACHE: 20.45 GiB on 26K (-94.5% vs pre-Layer-First 375.38 GiB) and 64.73 GiB on 257K. 36 GB+ Macs keep 100% of routed experts on GPU (0 inference reads).',
+    ioReadDesc: 'Cold MoE & Engram streaming is 100% read-only F_NOCACHE: 20.45 GiB on 26K (-94.5% vs pre-Layer-First 375.38 GiB) and 64.73 GiB on 257K. 36 GB Text-Only and 64 GB+ Vision Macs keep 100% of routed experts on GPU (0 inference reads).',
     ioWriteTitle: 'NVMe Writes · Minimal & Optional',
     ioWriteDesc: '0 B written during expert streaming (+0.0 MiB swap on clean runs vs +4,190.7 MiB on stock llama.cpp). Only optional Patch 13 .mfcache prefix spills write to disk (~191–258 MiB/spill; disable via cache_ssd_mib = 0).',
     benchCaveat: '256K capacity caveat: the 257,710-token run completed prefill in 14m 16s without OOM or context shift, but generation stopped after 8 decode steps without returning the 3 needles — it validates input capacity only.',
@@ -1399,8 +1492,8 @@ const I18N = {
     commTitle: 'Share Benchmarks & Report Issues',
     commDesc: 'Tested Qwen4-35B-A3B on another Apple Silicon Mac (16–128 GB, M1–M6)? Share your ./macflash bench numbers, suggest improvements, or report bugs on GitHub.',
     commBench: 'Submit Benchmark', commIssue: 'Report an Issue',
-    badgeMeasured: 'Benchmarked on 24 GB M4 Pro', badgePlanner: 'Planner Output',
-    legOs: 'OS Reserve', legFixed: 'Non-MoE + KV', legMoe: 'Active MoE', legReserved: 'Virtually Reserved', legReclaimed: 'Reclaimed', legFree: 'Headroom'
+    badgeMeasured: 'Benchmarked on 24 GB M4 Pro (Text Only)', badgePlanner: 'Planner Output',
+    legOs: 'OS Reserve', legPhys: 'Actual phys_footprint', legEstPhys: 'Est. phys_footprint', legBootPhys: 'Boot phys_footprint', legDeferred: 'Deferred until full', legStepReclaimed: 'Reclaimed phys (step)', legFree: 'Headroom'
   },
   zh: {
     navPlanner: '内存规划', navSupport: '定位范围', navBench: '性能实测', navArch: '技术架构',
@@ -1410,9 +1503,11 @@ const I18N = {
     tabRelease: '预编译包', tabSource: '源码编译', copy: '复制', copied: '已复制 ✓',
     kpi1: '26.2K 代码预填充（M4 Pro）', kpi2: '开启 MTP-3 服务端生成速度', kpi3: 'Patch 15 冷启 → 0.35 ms 满血扩容', kpi4: 'Patch 14 不重启热缩（98.8 ms）',
     plannerTitle: '统一内存规划与 Patch 14–15 弹性演练',
-    plannerSub: 'Qwen4-35B-A3B UD-IQ4_XS（29.84 GiB）在各档位下的默认规划；在 24 GB 档位可切换 4 种实测弹性状态。',
-    stFull: '满血 5,885M', stBoot: '冷启 3.12G (P15)', stFloor: '保底 3,584M', stExtreme: '极限 -3.93G',
-    plCtx: '上下文 / 量化', plPlacement: '专家分配策略', plFloor: '保底下限 / MTP-3', plFootprint: '系统预留 / 占用',
+    plannerSub: 'Qwen4-35B-A3B UD-IQ4_XS（29.84 GiB）各内存档位规划；支持切换「纯文本 / 含视觉 (+mmproj)」及 24 GB 实测弹性状态。',
+    mdText: '纯文本', mdVision: '含视觉 (+mmproj)',
+    elasticHint: '24 GB 纯文本实测 Patch 14–15 状态：',
+    stFull: '满血 5,885M', stBoot: '冷启 3.12G (P15)', stFloor: '保底 3,583M', stExtreme: '极限 -3.93G',
+    plCtx: '上下文 / 模式', plPlacement: '逻辑 MoE 缓存', plFloor: '保底下限 / 本步操作', plFootprint: '实际 / 估算物理占用',
     supTitle: '聚焦定位',
     supSub: '当前专注于把 Qwen4-35B-A3B 在 16–128 GB Apple Silicon 上的显存、速度与长上下文做到极致。',
     s1Title: '核心专精 · Qwen4-35B-A3B',
@@ -1429,7 +1524,7 @@ const I18N = {
     benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 上下文窗口 · Q4_0 KV 缓存。',
     thWork: '测试场景', thTok: '输入 Token', thPP: '预填充 / 耗时', thTG: '生成速度 / 一致性', thPeak: '物理占用',
     ioReadTitle: 'SSD 读取 · 不耗写入寿命 (TBW)',
-    ioReadDesc: '冷门专家与 Engram 流式加载为 100% 只读 F_NOCACHE：26K 读 20.45 GiB（较未做 Layer-First 时的 375.38 GiB 砍掉 94.5%），257K 读 64.73 GiB。36 GB+ 机型 100% 常驻 GPU（推理 0 读盘）。',
+    ioReadDesc: '冷门专家与 Engram 流式加载为 100% 只读 F_NOCACHE：26K 读 20.45 GiB（较未做 Layer-First 时的 375.38 GiB 砍掉 94.5%），257K 读 64.73 GiB。36 GB 纯文本及 64 GB+ 含视觉机型可 100% 常驻 GPU（推理 0 读盘）。',
     ioWriteTitle: 'SSD 写入 · 极少且可完全关闭',
     ioWriteDesc: '专家流式读取本身 0 写入（干净压测 Swap 增量 +0.0 MiB，对比原生 llama.cpp 触发 +4,190.7 MiB Swap 写入）。仅可选的 Patch 13 .mfcache 溢写产生约 191–258 MiB 写入，可在配置中设 cache_ssd_mib = 0 关闭。',
     benchCaveat: '256K 容量测试说明：257,710 token 输入用时 14 分 16 秒完成预填充，无 OOM 或上下文移位；但生成在 8 步后结束且未返回 3 个标记，该项仅验证输入容量。',
@@ -1446,14 +1541,15 @@ const I18N = {
     commTitle: '欢迎补充实测数据 & 提交问题',
     commDesc: '如果你在其他 Apple Silicon 机型（16–128 GB，M1–M6）上实测了 Qwen4-35B-A3B，欢迎提交 ./macflash bench 数据、提出改进建议或反馈 Bug。',
     commBench: '补充 Benchmark', commIssue: '提交 Issue',
-    badgeMeasured: '24 GB M4 Pro 实机验证', badgePlanner: '自动规划推算',
-    legOs: '系统预留', legFixed: '非 MoE + KV', legMoe: '活跃 MoE', legReserved: '虚拟预留上限', legReclaimed: '已即时归还', legFree: '剩余余量'
+    badgeMeasured: '24 GB M4 Pro 实机验证（纯文本）', badgePlanner: '自动规划推算',
+    legOs: '系统预留', legPhys: '实际 phys_footprint', legEstPhys: '估算 phys_footprint', legBootPhys: '冷启 phys_footprint', legDeferred: '未触页预留余量', legStepReclaimed: '本步实测释放物理内存', legFree: '剩余余量'
   }
 };
 
 let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
 let currentCmd = 'release';
 let currentRam = 24;
+let currentMode = 'text';
 let elasticState = 'full';
 
 function moveThumb(trackId, thumbId) {
@@ -1506,47 +1602,48 @@ function renderBench() {
 }
 
 function renderPlanner(triggerFlash = false) {
-  const p = PLANS[currentRam];
+  const p = PLANS[currentMode][currentRam];
   const t = I18N[lang];
-  const is24 = currentRam === 24;
+  const isElasticLive = (currentRam === 24 && currentMode === 'text');
   const stTrack = document.getElementById('state-tabs');
-  stTrack.classList.toggle('disabled', !is24);
+  stTrack.classList.toggle('disabled', !isElasticLive);
 
   const badge = document.getElementById('plan-badge');
   badge.textContent = p.measured ? t.badgeMeasured : t.badgePlanner;
   badge.className = 'badge' + (p.measured ? ' measured' : '');
 
-  let fixed, moe, reserved, placeTxt, floorTxt, fpTxt, noteTxt, hl, resKey;
-  if (is24) {
+  let phys, delta, deltaMib, placeTxt, floorTxt, fpTxt, noteTxt, hl, physKey, deltaKey;
+  if (isElasticLive) {
     const s = ELASTIC_24[elasticState];
-    fixed = s.fixed;
-    moe = s.moe;
-    reserved = s.reserved;
+    phys = s.phys;
+    delta = s.delta;
+    deltaMib = s.deltaMib;
     placeTxt = s.place[lang];
     floorTxt = s.floor[lang];
     fpTxt = s.fp[lang];
     noteTxt = s.note[lang];
     hl = s.highlight;
-    resKey = s.legResKey;
+    physKey = s.physKey;
+    deltaKey = s.deltaKey;
   } else {
-    fixed = p.fixed;
-    moe = p.moe;
-    reserved = 0;
+    phys = p.phys;
+    delta = 0;
+    deltaMib = 0;
     placeTxt = p.place[lang];
     floorTxt = p.floor[lang];
     fpTxt = p.fp[lang];
     noteTxt = p.note[lang];
     hl = false;
-    resKey = 'legReclaimed';
+    physKey = 'legEstPhys';
+    deltaKey = 'legDeferred';
   }
-  const free = Math.max(0, p.ram - p.os - fixed - moe - reserved);
+  const free = Math.max(0, p.ram - p.os - phys - delta);
 
   document.getElementById('b-os').style.width = `${(100 * p.os / p.ram).toFixed(1)}%`;
-  document.getElementById('b-fixed').style.width = `${(100 * fixed / p.ram).toFixed(1)}%`;
-  document.getElementById('b-moe').style.width = `${(100 * moe / p.ram).toFixed(1)}%`;
+  document.getElementById('b-phys').style.width = `${(100 * phys / p.ram).toFixed(1)}%`;
   const recEl = document.getElementById('b-reclaimed');
-  recEl.style.width = reserved > 0 ? `${(100 * reserved / p.ram).toFixed(1)}%` : '0%';
-  recEl.style.opacity = reserved > 0 ? '1' : '0';
+  recEl.style.width = delta > 0 ? `${(100 * delta / p.ram).toFixed(1)}%` : '0%';
+  recEl.style.opacity = delta > 0 ? '1' : '0';
 
   if (triggerFlash) {
     const track = document.getElementById('bar-track');
@@ -1556,14 +1653,14 @@ function renderPlanner(triggerFlash = false) {
   }
 
   let legHtml = `
-    <span><i class="swatch" style="background:#cbd5e1"></i>${t.legOs} ${p.os.toFixed(1)}G</span>
-    <span><i class="swatch" style="background:var(--blue)"></i>${t.legFixed} ${fixed.toFixed(2)}G</span>
-    <span><i class="swatch" style="background:#10b981"></i>${t.legMoe} ${moe.toFixed(2)}G</span>
+    <span><i class="swatch" style="background:#cbd5e1"></i>${t.legOs} ${p.os.toFixed(2)} GiB</span>
+    <span><i class="swatch" style="background:var(--blue)"></i>${t[physKey]} ${phys.toFixed(2)} GiB</span>
   `;
-  if (reserved > 0) {
-    legHtml += `<span style="color:var(--green)"><i class="swatch" style="background:var(--green-soft);border:1px dashed var(--green)"></i>${t[resKey]} ${reserved.toFixed(2)}G</span>`;
+  if (delta > 0) {
+    const mibTag = deltaKey === 'legStepReclaimed' ? ` (${deltaMib.toFixed(1)} MiB)` : '';
+    legHtml += `<span style="color:var(--green)"><i class="swatch" style="background:var(--green-soft);border:1px dashed var(--green)"></i>${t[deltaKey]} ${delta.toFixed(2)} GiB${mibTag}</span>`;
   }
-  legHtml += `<span><i class="swatch" style="background:#e5e7eb"></i>${t.legFree} ${free.toFixed(1)}G</span>`;
+  legHtml += `<span><i class="swatch" style="background:#e5e7eb"></i>${t.legFree} ${free.toFixed(2)} GiB</span>`;
   document.getElementById('bar-legend').innerHTML = legHtml;
 
   document.getElementById('pv-ctx').textContent = p.ctx;
@@ -1590,6 +1687,7 @@ function applyLang() {
   requestAnimationFrame(() => {
     moveThumb('cmd-tabs', 'cmd-thumb');
     moveThumb('ram-tabs', 'ram-thumb');
+    moveThumb('mode-tabs', 'mode-thumb');
     moveThumb('state-tabs', 'state-thumb');
   });
 }
@@ -1632,6 +1730,7 @@ window.addEventListener('scroll', () => {
 window.addEventListener('resize', () => {
   moveThumb('cmd-tabs', 'cmd-thumb');
   moveThumb('ram-tabs', 'ram-thumb');
+  moveThumb('mode-tabs', 'mode-thumb');
   moveThumb('state-tabs', 'state-thumb');
 });
 
@@ -1673,9 +1772,19 @@ document.querySelectorAll('#ram-tabs button').forEach(btn => {
   });
 });
 
+document.querySelectorAll('#mode-tabs button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#mode-tabs button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentMode = btn.dataset.mode;
+    moveThumb('mode-tabs', 'mode-thumb');
+    renderPlanner(true);
+  });
+});
+
 document.querySelectorAll('#state-tabs button').forEach(btn => {
   btn.addEventListener('click', () => {
-    if (currentRam !== 24) return;
+    if (currentRam !== 24 || currentMode !== 'text') return;
     document.querySelectorAll('#state-tabs button').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     elasticState = btn.dataset.state;
