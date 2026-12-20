@@ -4,9 +4,9 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>MacFlash — Dedicated Qwen4-35B-A3B Engine for Apple Silicon</title>
-<meta name="description" content="Run 32 GB-class Qwen4-35B-A3B locally on a 24 GB Apple Silicon Mac. Zero-dependency inference engine extending llama.cpp with Metal+SSD streaming, 256K context, OpenAI & Anthropic APIs, and 98.8 ms live elastic memory shrinking."/>
+<meta name="description" content="Run 32 GB-class Qwen4-35B-A3B locally on a 24 GB Apple Silicon Mac. Dedicated zero-hop llama.cpp engine with F_NOCACHE NVMe streaming, 256K context, OpenAI & Anthropic /v1/messages, 3.12 GiB Patch 15 reserved boot, and 98.8 ms live shrinking."/>
 <meta property="og:title" content="MacFlash — Qwen4-35B-A3B Engine for Apple Silicon"/>
-<meta property="og:description" content="Run Qwen4-35B-A3B locally on a 24 GB Mac. 256K context, OpenAI + Anthropic /v1/messages, SSD prompt cache, and 98.8 ms live elastic memory shrinking."/>
+<meta property="og:description" content="Run Qwen4-35B-A3B locally on a 24 GB Mac. 256K context, OpenAI + Anthropic /v1/messages, 3.12 GiB reserved boot, 0.35 ms full grow, and 98.8 ms live memory shrinking."/>
 <meta property="og:type" content="website"/>
 <meta property="og:url" content="https://miracleofwinds.github.io/macflash/"/>
 <style>
@@ -24,7 +24,8 @@
     --blue-soft: rgba(0, 113, 227, 0.09);
     --green: #059669;
     --green-soft: rgba(5, 150, 105, 0.10);
-    --slate: #94a3b8;
+    --amber: #b45309;
+    --amber-soft: rgba(217, 119, 6, 0.10);
     --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px rgba(15, 23, 42, 0.035);
     --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.045), 0 18px 42px rgba(15, 23, 42, 0.06);
     --shadow-lg: 0 10px 26px rgba(15, 23, 42, 0.065), 0 28px 60px rgba(15, 23, 42, 0.075);
@@ -59,7 +60,7 @@
   .orb {
     position: absolute;
     border-radius: 50%;
-    filter: blur(90px);
+    filter: blur(92px);
     opacity: 0.55;
     will-change: transform;
   }
@@ -232,7 +233,7 @@
     font-size: 17px;
     line-height: 1.62;
     color: var(--muted);
-    max-width: 660px;
+    max-width: 680px;
   }
   .lead strong { color: var(--ink); font-weight: 580; }
 
@@ -295,7 +296,7 @@
     transform: translateY(0);
   }
 
-  /* Quick Start Card (Light Minimalist Terminal) */
+  /* Quick Start Light Terminal Card */
   .code-card {
     text-align: left;
     background: var(--surface);
@@ -349,6 +350,8 @@
     border-radius: 999px;
     padding: 3px;
     gap: 2px;
+    max-width: 100%;
+    overflow-x: auto;
   }
   .pill-thumb {
     position: absolute;
@@ -480,7 +483,7 @@
     color: var(--muted);
   }
 
-  /* Interactive Planner */
+  /* Interactive Planner & Patch 14-15 Simulator */
   .panel {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -492,53 +495,31 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 14px;
+    gap: 12px;
     flex-wrap: wrap;
-    margin-bottom: 24px;
+    margin-bottom: 22px;
   }
   .ram-track button {
     font-family: var(--mono);
     font-size: 13px;
-    padding: 7px 15px;
+    padding: 7px 14px;
   }
-
-  .shrink-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 16px;
-    border-radius: 999px;
-    border: 1px solid rgba(5, 150, 105, 0.28);
+  .state-track {
     background: var(--green-soft);
+    transition: opacity .22s var(--ease);
+  }
+  .state-track.disabled {
+    opacity: 0.4;
+    pointer-events: none;
+  }
+  .state-track button {
+    font-size: 12px;
+    padding: 6px 12px;
+    color: #047857;
+  }
+  .state-track button.active {
     color: var(--green);
-    font-size: 13px;
-    font-weight: 580;
-    cursor: pointer;
-    transition: transform .2s var(--spring), background .2s, border-color .2s, box-shadow .2s;
-  }
-  .shrink-toggle:hover:not(:disabled) {
-    transform: translateY(-1px);
-    box-shadow: 0 6px 18px rgba(5, 150, 105, 0.14);
-  }
-  .shrink-toggle:active:not(:disabled) { transform: scale(0.97); }
-  .shrink-toggle[aria-pressed="true"] {
-    background: var(--green);
-    border-color: var(--green);
-    color: #ffffff;
-    box-shadow: 0 8px 22px rgba(5, 150, 105, 0.28);
-  }
-  .shrink-toggle:disabled {
-    opacity: 0.42;
-    cursor: not-allowed;
-    border-color: var(--border);
-    background: var(--surface-soft);
-    color: var(--dim);
-  }
-  .shrink-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: currentColor;
+    font-weight: 600;
   }
 
   /* Animated Unified Memory Bar */
@@ -565,12 +546,12 @@
   .bar-reclaimed {
     background: repeating-linear-gradient(
       -45deg,
-      rgba(5, 150, 105, 0.14),
-      rgba(5, 150, 105, 0.14) 6px,
+      rgba(5, 150, 105, 0.16),
+      rgba(5, 150, 105, 0.16) 6px,
       rgba(5, 150, 105, 0.04) 6px,
       rgba(5, 150, 105, 0.04) 12px
     );
-    border: 1px dashed rgba(5, 150, 105, 0.45);
+    border: 1px dashed rgba(5, 150, 105, 0.48);
   }
   .bar-track.flash::after {
     content: "";
@@ -614,7 +595,7 @@
     border-color: rgba(5, 150, 105, 0.25);
   }
   .plan-k { font-size: 12px; color: var(--muted); margin-bottom: 5px; }
-  .plan-v { font-size: 14px; font-weight: 640; font-family: var(--mono); color: var(--ink); }
+  .plan-v { font-size: 13.5px; font-weight: 640; font-family: var(--mono); color: var(--ink); }
   .plan-item.highlight .plan-v { color: var(--green); }
 
   .plan-note {
@@ -641,95 +622,7 @@
     background: var(--green-soft);
   }
 
-  /* Table */
-  .table-wrap {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 24px;
-    box-shadow: var(--shadow-md);
-    overflow-x: auto;
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 14px;
-    min-width: 620px;
-  }
-  th, td {
-    padding: 15px 18px;
-    text-align: left;
-    border-bottom: 1px solid var(--border);
-  }
-  tbody tr { transition: background .16s var(--ease); }
-  tbody tr:hover { background: var(--surface-soft); }
-  tbody tr:last-child td { border-bottom: none; }
-  th {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--muted);
-    background: var(--surface-soft);
-  }
-  td.num, th.num {
-    text-align: right;
-    font-family: var(--mono);
-    font-variant-numeric: tabular-nums;
-  }
-  td.strong { font-weight: 620; color: var(--ink); }
-  tbody tr.row-accent td:last-child { color: var(--green); }
-  .caveat {
-    margin: 14px 4px 0;
-    font-size: 13px;
-    color: var(--muted);
-  }
-
-  /* Capability Cards */
-  .cards-4 {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 16px;
-  }
-  .cap {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 24px;
-    padding: 24px;
-    box-shadow: var(--shadow-sm);
-    transition: transform .3s var(--spring), box-shadow .3s var(--ease), border-color .22s;
-  }
-  .cap:hover {
-    transform: translateY(-4px);
-    box-shadow: var(--shadow-lg);
-    border-color: var(--border-strong);
-  }
-  .cap-tag {
-    display: inline-block;
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--blue);
-    background: var(--blue-soft);
-    margin-bottom: 12px;
-  }
-  .cap.emerald .cap-tag {
-    color: var(--green);
-    background: var(--green-soft);
-  }
-  .cap h3 {
-    margin: 0 0 8px;
-    font-size: 16.5px;
-    font-weight: 660;
-    letter-spacing: -0.02em;
-  }
-  .cap p {
-    margin: 0;
-    font-size: 14px;
-    color: var(--muted);
-    line-height: 1.62;
-  }
-
-  /* Supported Ecosystem Grid */
+  /* Focused Scope Grid */
   .support-grid {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
@@ -816,6 +709,117 @@
     border-color: rgba(5, 150, 105, 0.35);
   }
 
+  /* Table */
+  .table-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    box-shadow: var(--shadow-md);
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    min-width: 640px;
+  }
+  th, td {
+    padding: 15px 18px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  tbody tr { transition: background .16s var(--ease); }
+  tbody tr:hover { background: var(--surface-soft); }
+  tbody tr:last-child td { border-bottom: none; }
+  th {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface-soft);
+  }
+  td.num, th.num {
+    text-align: right;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+  td.strong { font-weight: 620; color: var(--ink); }
+  tbody tr.row-accent td:last-child { color: var(--green); }
+
+  /* SSD Read/Write Clarity Strip */
+  .io-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .io-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 15px 18px;
+    font-size: 13px;
+    color: var(--muted);
+    box-shadow: var(--shadow-sm);
+  }
+  .io-card strong {
+    display: block;
+    color: var(--ink);
+    font-size: 13.5px;
+    margin-bottom: 4px;
+  }
+  .caveat {
+    margin: 12px 4px 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  /* Capability Cards */
+  .cards-4 {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+  }
+  .cap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 24px;
+    box-shadow: var(--shadow-sm);
+    transition: transform .3s var(--spring), box-shadow .3s var(--ease), border-color .22s;
+  }
+  .cap:hover {
+    transform: translateY(-4px);
+    box-shadow: var(--shadow-lg);
+    border-color: var(--border-strong);
+  }
+  .cap-tag {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--blue);
+    background: var(--blue-soft);
+    margin-bottom: 12px;
+  }
+  .cap.emerald .cap-tag {
+    color: var(--green);
+    background: var(--green-soft);
+  }
+  .cap h3 {
+    margin: 0 0 8px;
+    font-size: 16.5px;
+    font-weight: 660;
+    letter-spacing: -0.02em;
+  }
+  .cap p {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+    line-height: 1.62;
+  }
+
   /* Community Callout */
   .community-card {
     background: linear-gradient(135deg, #ffffff 0%, #f5f8ff 100%);
@@ -879,7 +883,7 @@
   @media (max-width: 760px) {
     .hero { padding-top: 52px; }
     .kpis, .plan-grid { grid-template-columns: repeat(2, 1fr); }
-    .cards-4, .support-grid { grid-template-columns: 1fr; }
+    .cards-4, .support-grid, .io-grid { grid-template-columns: 1fr; }
     .nav-links a.hide-sm { display: none; }
     .panel { padding: 20px; border-radius: 22px; }
   }
@@ -910,7 +914,7 @@
     </a>
     <div class="nav-links">
       <a class="hide-sm" href="#planner" data-i18n="navPlanner">Memory Planner</a>
-      <a class="hide-sm" href="#support" data-i18n="navSupport">Support</a>
+      <a class="hide-sm" href="#support" data-i18n="navSupport">Scope</a>
       <a class="hide-sm" href="#benchmarks" data-i18n="navBench">Benchmarks</a>
       <a class="hide-sm" href="#architecture" data-i18n="navArch">Architecture</a>
       <a href="https://github.com/Miracleofwinds/macflash" target="_blank" rel="noopener">GitHub</a>
@@ -923,15 +927,15 @@
   <header class="hero">
     <div class="eyebrow hero-anim" style="--d:0ms">
       <span class="eyebrow-pill"><span class="pulse-dot"></span>v0.2.0</span>
-      <span>Apple Silicon · macOS 14+ (M1–M6) · MIT</span>
+      <span>Apple Silicon · macOS 14+ (M1–M6) · Patch 1–15 · MIT</span>
     </div>
 
     <h1 class="hero-anim" style="--d:80ms" data-i18n="heroTitle">Run Qwen4-35B on a 24 GB Mac.</h1>
 
     <p class="lead hero-anim" style="--d:150ms" data-i18n="heroLead">
-      Dedicated memory-first Apple Silicon engine for <strong>Qwen4-35B-A3B</strong>, extending <strong>llama.cpp</strong>.
-      Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong> directly,
-      and elastically shrink cache memory in <strong>98.8 ms without restarting</strong>.
+      Dedicated memory-first Apple Silicon engine for <strong>Qwen4-35B-A3B</strong> (29.84 GiB), extending <strong>llama.cpp</strong>.
+      Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong> directly with zero proxy hop,
+      boot as low as <strong>3.12 GiB</strong> with Patch 15 reservation, and shrink live in <strong>98.8 ms</strong>.
     </p>
 
     <div class="cta-row hero-anim" style="--d:220ms">
@@ -964,15 +968,15 @@
       </div>
       <div class="kpi">
         <div class="kpi-num" data-count="34.9" data-decimals="1" data-suffix=" tok/s">34.9 tok/s</div>
-        <div class="kpi-label" data-i18n="kpi2">Warm decode w/ MTP-3</div>
+        <div class="kpi-label" data-i18n="kpi2">Warm server decode w/ MTP-3</div>
       </div>
       <div class="kpi">
-        <div class="kpi-num" data-count="9.30" data-decimals="2" data-suffix=" GiB">9.30 GiB</div>
-        <div class="kpi-label" data-i18n="kpi3">Peak footprint (29.8 GiB model)</div>
+        <div class="kpi-num green" data-count="3.12" data-decimals="2" data-suffix=" GiB">3.12 GiB</div>
+        <div class="kpi-label" data-i18n="kpi3">Patch 15 cold boot → 0.35 ms grow</div>
       </div>
       <div class="kpi">
         <div class="kpi-num green" data-count="-3.93" data-decimals="2" data-suffix=" GiB">-3.93 GiB</div>
-        <div class="kpi-label" data-i18n="kpi4">Live shrink in 98.8 ms (Patch 14)</div>
+        <div class="kpi-label" data-i18n="kpi4">Patch 14 live shrink in 98.8 ms</div>
       </div>
     </div>
   </header>
@@ -980,8 +984,8 @@
   <section id="planner" class="reveal">
     <div class="sec-head">
       <div>
-        <h2 data-i18n="plannerTitle">Unified Memory Auto-Planner</h2>
-        <p class="sec-sub" data-i18n="plannerSub">Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB on disk).</p>
+        <h2 data-i18n="plannerTitle">Unified Memory Auto-Planner &amp; Elastic Lifecycle</h2>
+        <p class="sec-sub" data-i18n="plannerSub">Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB). Switch 24 GB elastic states to preview Patch 14–15.</p>
       </div>
       <span class="badge measured" id="plan-badge">Benchmarked on 24 GB M4 Pro</span>
     </div>
@@ -996,10 +1000,14 @@
           <button type="button" data-ram="36">36 GB</button>
           <button type="button" data-ram="64">64 GB</button>
         </div>
-        <button type="button" class="shrink-toggle" id="shrink-btn" aria-pressed="false">
-          <span class="shrink-dot" aria-hidden="true"></span>
-          <span id="shrink-label" data-i18n="shrinkBtn">Simulate Patch 14 Live Shrink</span>
-        </button>
+
+        <div class="pill-track state-track" id="state-tabs" role="group" aria-label="Patch 14-15 elastic state">
+          <span class="pill-thumb" id="state-thumb"></span>
+          <button type="button" data-state="full" class="active" data-i18n="stFull">Full 5,885M</button>
+          <button type="button" data-state="boot" data-i18n="stBoot">Boot 3.12G (P15)</button>
+          <button type="button" data-state="floor" data-i18n="stFloor">Floor 3,584M</button>
+          <button type="button" data-state="extreme" data-i18n="stExtreme">Shrink -3.93G</button>
+        </div>
       </div>
 
       <div class="bar-track" id="bar-track" aria-hidden="true">
@@ -1013,20 +1021,20 @@
 
       <div class="plan-grid">
         <div class="plan-item">
-          <div class="plan-k" data-i18n="plCtx">Context Window</div>
-          <div class="plan-v" id="pv-ctx">256K</div>
+          <div class="plan-k" data-i18n="plCtx">Context / Quant</div>
+          <div class="plan-v" id="pv-ctx">256K · UD-IQ4_XS</div>
         </div>
         <div class="plan-item" id="pi-place">
           <div class="plan-k" data-i18n="plPlacement">Expert Placement</div>
           <div class="plan-v" id="pv-place">8L pin + 5,888 MiB</div>
         </div>
-        <div class="plan-item">
-          <div class="plan-k">MTP-3</div>
-          <div class="plan-v" id="pv-mtp">ON</div>
+        <div class="plan-item" id="pi-floor">
+          <div class="plan-k" data-i18n="plFloor">Basic Floor / MTP-3</div>
+          <div class="plan-v" id="pv-floor">3,584 MiB · ON</div>
         </div>
         <div class="plan-item" id="pi-fp">
           <div class="plan-k" data-i18n="plFootprint">OS Reserve / Footprint</div>
-          <div class="plan-v" id="pv-fp">4.0 GiB / 9.3 GiB</div>
+          <div class="plan-v" id="pv-fp">4.0 GiB / 9.30 GiB</div>
         </div>
       </div>
 
@@ -1038,20 +1046,20 @@
     <div class="sec-head">
       <div>
         <h2 data-i18n="supTitle">Focused Scope</h2>
-        <p class="sec-sub" data-i18n="supSub">Laser-focused on making Qwen4-35B-A3B fast, lean, and zero-swap across Apple Silicon Macs.</p>
+        <p class="sec-sub" data-i18n="supSub">Laser-focused on making Qwen4-35B-A3B fast, lean, and zero-swap across 16–128 GB Apple Silicon Macs.</p>
       </div>
     </div>
 
     <div class="support-grid">
       <div class="sup-card">
         <div class="sup-head">
-          <h3 data-i18n="s1Title">Primary Model · Qwen4-35B-A3B</h3>
-          <span class="sup-hint" data-i18n="s1Hint">Click to copy pull</span>
+          <h3 data-i18n="s1Title">Dedicated Model · Qwen4-35B-A3B</h3>
+          <span class="sup-hint" data-i18n="s1Hint">Click to copy command</span>
         </div>
-        <p class="sup-desc" data-i18n="s1Desc">Optimized end-to-end for Qwen4-35B-A3B (qwen4exp: 30 DeltaNet + 10 QSA + 256×8 MoE + Engram). Defaults across all Macs (16–128 GB) to UD-IQ4_XS (29.84 GiB); override with qwen4-35b:QUANT. Other GGUFs run experimentally with a warning.</p>
-        <div class="chips" id="alias-chips">
-          <button type="button" class="chip green" data-pull="qwen4-35b">qwen4-35b ★</button>
-          <span class="chip blue">UD-IQ4_XS (16–128 GB)</span>
+        <p class="sup-desc" data-i18n="s1Desc">Tuned end-to-end for qwen4exp (30 DeltaNet + 10 QSA + 256×8 MoE + 11 GiB Engram). Defaults across 16–128 GB to Pareto sweet-spot UD-IQ4_XS (29.84 GiB); override any quant with qwen4-35b:QUANT.</p>
+        <div class="chips" id="copy-chips-1">
+          <button type="button" class="chip green" data-copy="./macflash pull">./macflash pull ★</button>
+          <span class="chip blue">UD-IQ4_XS (29.84 GiB)</span>
           <span class="chip">MTP-3 Speculative</span>
           <span class="chip">256K Context</span>
         </div>
@@ -1059,10 +1067,10 @@
 
       <div class="sup-card">
         <div class="sup-head">
-          <h3 data-i18n="s2Title">APIs &amp; Coding Clients</h3>
+          <h3 data-i18n="s2Title">Zero-Hop API &amp; Coding Clients</h3>
           <span class="sup-hint">127.0.0.1:8000</span>
         </div>
-        <p class="sup-desc" data-i18n="s2Desc">Direct zero-hop llama-server serving OpenAI and Anthropic protocols with SSE streaming, built-in web chat, and live Patch 14–15 memory control.</p>
+        <p class="sup-desc" data-i18n="s2Desc">Direct patched llama-server (no reverse proxy) serving OpenAI &amp; Anthropic protocols with SSE streaming, built-in web chat, and live Patch 14–15 memory control.</p>
         <div class="chips">
           <span class="chip blue">Claude Code</span>
           <span class="chip blue">Cursor / OpenCode</span>
@@ -1076,26 +1084,25 @@
 
       <div class="sup-card">
         <div class="sup-head">
-          <h3 data-i18n="s3Title">Single-Model Workflow</h3>
-          <span class="sup-hint" data-i18n="s3Hint">Two commands to start</span>
+          <h3 data-i18n="s3Title">Lean Single-Model Workflow</h3>
+          <span class="sup-hint" data-i18n="s3Hint">Click to copy CLI</span>
         </div>
-        <p class="sup-desc" data-i18n="s3Desc">Resumable multi-shard download into ~/.macflash/models, automatic default model detection, and strict pre-launch memory budget enforcement.</p>
-        <div class="chips">
-          <span class="chip green">./macflash pull</span>
-          <span class="chip green">./macflash serve</span>
-          <span class="chip">./macflash run</span>
-          <span class="chip">./macflash plan</span>
-          <span class="chip">./macflash bench</span>
-          <span class="chip">./macflash calibrate</span>
+        <p class="sup-desc" data-i18n="s3Desc">Resumable multi-shard download into ~/.macflash/models, automatic default model lookup, strict pre-launch memory guard, and background ElasticMemoryGuard (--no-elastic to disable).</p>
+        <div class="chips" id="copy-chips-2">
+          <button type="button" class="chip green" data-copy="./macflash serve">./macflash serve</button>
+          <button type="button" class="chip" data-copy="./macflash run">./macflash run</button>
+          <button type="button" class="chip" data-copy="./macflash plan">./macflash plan</button>
+          <button type="button" class="chip" data-copy="./macflash bench --mtp off -n 256">./macflash bench</button>
+          <button type="button" class="chip" data-copy="./macflash calibrate">./macflash calibrate</button>
         </div>
       </div>
 
       <div class="sup-card">
         <div class="sup-head">
-          <h3 data-i18n="s4Title">Apple Silicon &amp; Packaging</h3>
+          <h3 data-i18n="s4Title">Apple Silicon &amp; Distribution</h3>
           <span class="sup-hint">macOS 14+ arm64</span>
         </div>
-        <p class="sup-desc" data-i18n="s4Desc">Relocatable prebuilt binaries with zero external runtime dependencies, pure Python 3.9+ standard library CLI, and two-tier SSD prefix persistence.</p>
+        <p class="sup-desc" data-i18n="s4Desc">Portable relocatable binaries (minos 14.0, @loader_path, zero OpenSSL dependency), pure Python 3.9+ standard library CLI, and two-tier SSD prefix persistence.</p>
         <div class="chips">
           <span class="chip green">M1 – M6 Apple Silicon</span>
           <span class="chip">16 – 128 GB UMA</span>
@@ -1124,17 +1131,28 @@
             <th data-i18n="thWork">Workload</th>
             <th class="num" data-i18n="thTok">Prompt</th>
             <th class="num">MTP-3</th>
-            <th class="num" data-i18n="thPP">Prefill</th>
-            <th class="num" data-i18n="thTG">Decode</th>
+            <th class="num" data-i18n="thPP">Prefill / Latency</th>
+            <th class="num" data-i18n="thTG">Decode / Parity</th>
             <th class="num" data-i18n="thPeak">Footprint</th>
           </tr>
         </thead>
         <tbody id="bench-body"></tbody>
       </table>
     </div>
+
+    <div class="io-grid">
+      <div class="io-card">
+        <strong data-i18n="ioReadTitle">NVMe Reads · Zero TBW Wear</strong>
+        <span data-i18n="ioReadDesc">Cold MoE &amp; Engram streaming is 100% read-only F_NOCACHE: 20.45 GiB on 26K (-94.5% vs pre-Layer-First 375.38 GiB) and 64.73 GiB on 257K. 36 GB+ Macs keep 100% of routed experts on GPU (0 inference reads).</span>
+      </div>
+      <div class="io-card">
+        <strong data-i18n="ioWriteTitle">NVMe Writes · Minimal &amp; Optional</strong>
+        <span data-i18n="ioWriteDesc">0 B written during expert streaming (+0.0 MiB swap on clean runs vs +4,190.7 MiB on stock llama.cpp). Only optional Patch 13 .mfcache prefix spills write to disk (~191–258 MiB/spill; disable via cache_ssd_mib = 0).</span>
+      </div>
+    </div>
+
     <p class="caveat" data-i18n="benchCaveat">
-      Honest tradeoffs: cold-expert streaming read 20.45 GiB (26K run) and 64.73 GiB (257K run) directly from NVMe.
-      The 257,710-token run establishes input capacity only (generation stopped after 8 steps without returning the 3 needles).
+      256K capacity caveat: the 257,710-token run completed prefill in 14m 16s without OOM or context shift, but generation stopped after 8 decode steps without returning the 3 needles — it validates input capacity only.
     </p>
   </section>
 
@@ -1142,7 +1160,7 @@
     <div class="sec-head">
       <div>
         <h2 data-i18n="archTitle">Engine Architecture (Patch 1–15)</h2>
-        <p class="sec-sub" data-i18n="archSub">Built directly on pinned llama.cpp + pure Python 3.9+ stdlib. No external runtime dependencies.</p>
+        <p class="sec-sub" data-i18n="archSub">Seven lean Python 3.9+ stdlib modules driving pinned llama.cpp with Metal + F_NOCACHE NVMe.</p>
       </div>
     </div>
 
@@ -1150,22 +1168,22 @@
       <div class="cap">
         <div class="cap-tag">PATCH 1–12 · STREAMING &amp; PREFILL</div>
         <h3 data-i18n="c1Title">F_NOCACHE NVMe + Layer-First Prefill</h3>
-        <p data-i18n="c1Desc">Streams cold MoE experts without polluting macOS page cache, adds 40+ arch cross-layer look-ahead prefetch and Metal 0-miss inline dispatch chaining, and generalizes Layer-First prefill to qwen4exp, qwen3moe, openai-moe, qwen35moe, and deepseek2.</p>
+        <p data-i18n="c1Desc">Streams cold MoE experts and the 11 GiB Engram table without polluting macOS page cache, with cross-layer async look-ahead prefetch, Metal 0-miss inline dispatch chaining, and Layer-First super-chunk prefill.</p>
       </div>
       <div class="cap emerald">
-        <div class="cap-tag">PATCH 14–15 · ELASTIC MEMORY</div>
-        <h3 data-i18n="c2Title">98.8 ms Live Shrink &amp; 0.35 ms Full Grow</h3>
-        <p data-i18n="c2Desc">Compacts highest-CRF hot experts into head slots, spills RAM prefix states to SSD, and releases tail pages via madvise(MADV_FREE_REUSABLE). Patch 15 reserves full capacity lazily (3.12 GiB cold boot) and hot-grows to 5,885 MiB without restarting.</p>
+        <div class="cap-tag">PATCH 14–15 · ELASTIC RESERVATION</div>
+        <h3 data-i18n="c2Title">3.12 GiB Cold Boot · 98.8 ms Shrink · 0.35 ms Grow</h3>
+        <p data-i18n="c2Desc">Patch 15 lazily reserves the full 5,885 MiB virtual cache ceiling with zero boot spike (3.12 GiB boot) and grows to full speed in 0.35 ms. Patch 14 compacts CRF hot experts and releases tail pages via madvise down to a 20+ tok/s Basic Floor.</p>
       </div>
       <div class="cap">
         <div class="cap-tag">PATCH 13 · TWO-TIER CACHE</div>
         <h3 data-i18n="c3Title">Persistent SSD Prompt Cache</h3>
-        <p data-i18n="c3Desc">Spills cold or oversized prompt states (including hybrid recurrent checkpoints) to MFPC0002 .mfcache files with version &amp; MTP isolation. Restores 258 MiB states in 79.6 ms and re-indexes across restarts in 0.63 ms.</p>
+        <p data-i18n="c3Desc">Spills cold or oversized prompt states (including hybrid DeltaNet checkpoints) to MFPC0002 .mfcache files with version &amp; MTP isolation. Restores 258 MiB states in 79.6 ms and re-indexes across restarts in 0.63 ms.</p>
       </div>
       <div class="cap emerald">
-        <div class="cap-tag">ZERO-CONFIG CLI · PARETO AUTO-QUANT</div>
-        <h3 data-i18n="c4Title">Single-Model Server &amp; Pareto Quant</h3>
-        <p data-i18n="c4Desc">Zero-hop llama-server serving OpenAI &amp; Anthropic /v1/messages directly. Pareto auto-quant defaults across 16–128 GB to UD-IQ4_XS (29.84 GiB) to maximize bandwidth, cache hit rate, and context headroom.</p>
+        <div class="cap-tag">ZERO-HOP CLI · PARETO AUTO-QUANT</div>
+        <h3 data-i18n="c4Title">Single-Model Zero-Hop Server</h3>
+        <p data-i18n="c4Desc">Launches llama-server directly (no reverse-proxy latency) with OpenAI, Anthropic /v1/messages, and built-in web chat. Pareto auto-quant selects UD-IQ4_XS across 16–128 GB to maximize bandwidth and 256K headroom.</p>
       </div>
     </div>
   </section>
@@ -1174,12 +1192,11 @@
     <div class="community-card">
       <div class="community-copy">
         <h2 data-i18n="commTitle">Share Benchmarks &amp; Report Issues</h2>
-        <p data-i18n="commDesc">Tested MacFlash on another Mac (16–128 GB, M1–M6) or MoE model? Share your ./macflash bench numbers, suggest improvements, or report bugs directly on GitHub.</p>
+        <p data-i18n="commDesc">Tested Qwen4-35B-A3B on another Apple Silicon Mac (16–128 GB, M1–M6)? Share your ./macflash bench numbers, suggest improvements, or report bugs on GitHub.</p>
       </div>
       <div class="community-actions">
-        <a class="btn primary" href="https://github.com/Miracleofwinds/macflash/issues/new?title=Benchmark%3A+%5BChip+%2F+RAM+%2F+Model%5D&body=**Hardware**%3A+e.g.+M4+%2F+M5+%2F+M6+%2C+16%2F24%2F36%2F64+GB%0A**Model+%26+Quant**%3A%0A**Command**%3A+%60.%2Fmacflash+bench+-n+256+%2Fpath%2Fto%2Fmodel.gguf%60%0A**Metrics**%3A+peak_phys+%2F+dSwap_peak+%2F+disk_rd+%2F+pp+%2F+tg%0A" target="_blank" rel="noopener" data-i18n="commBench">Submit Benchmark</a>
+        <a class="btn primary" href="https://github.com/Miracleofwinds/macflash/issues/new?title=Benchmark%3A+%5BChip+%2F+RAM+%2F+Qwen4-35B%5D&body=**Hardware**%3A+e.g.+M4+%2F+M5+%2F+M6%2C+16%2F24%2F32%2F36%2F64+GB%0A**Model+%26+Quant**%3A+Qwen4-35B-A3B+UD-IQ4_XS%0A**Command**%3A+%60.%2Fmacflash+bench+--mtp+off+-n+256+%2Fpath%2Fto%2Fmodel.gguf%60%0A**Metrics**%3A+peak_phys+%2F+dSwap_peak+%2F+disk_rd+%2F+pp+%2F+tg%0A" target="_blank" rel="noopener" data-i18n="commBench">Submit Benchmark</a>
         <a class="btn" href="https://github.com/Miracleofwinds/macflash/issues/new" target="_blank" rel="noopener" data-i18n="commIssue">Report an Issue</a>
-        <a class="btn" href="https://github.com/Miracleofwinds/macflash/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener" data-i18n="commGuide">Contributing</a>
       </div>
     </div>
   </section>
@@ -1191,6 +1208,7 @@
       <a href="https://github.com/Miracleofwinds/macflash/releases" target="_blank" rel="noopener">Releases</a>
       <a href="https://github.com/Miracleofwinds/macflash/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>
       <a href="https://github.com/Miracleofwinds/macflash/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener">Benchmarks</a>
+      <a href="https://github.com/Miracleofwinds/macflash/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a>
       <a href="https://linux.do" target="_blank" rel="noopener">LINUX DO</a>
     </div>
   </footer>
@@ -1201,14 +1219,14 @@ const COMMANDS = {
   release: `tar -xzf macflash-v0.2.0-darwin-arm64.tar.gz
 cd macflash-v0.2.0-darwin-arm64
 ./macflash doctor --strict
-./macflash pull            # Defaults to UD-IQ4_XS (29.84 GiB); override via qwen4-35b:QUANT
+./macflash pull            # Auto-picks Qwen4-35B UD-IQ4_XS (29.84 GiB)
 ./macflash serve           # OpenAI + Anthropic API + Patch 14–15 elastic guard`,
   claude: `export ANTHROPIC_BASE_URL=http://127.0.0.1:8000
 export ANTHROPIC_API_KEY=local
 # Connects directly to llama-server POST /v1/messages (SSE supported)`,
   openai: `export OPENAI_BASE_URL=http://127.0.0.1:8000/v1
 export OPENAI_API_KEY=local
-# Model ID: qwen4-35b-a3b (/v1/chat/completions & /v1/responses)`,
+# Model ID: qwen4-35b-a3b · Built-in web chat at http://127.0.0.1:8000/`,
   source: `git clone --depth 1 https://github.com/Miracleofwinds/macflash.git
 cd macflash
 ./macflash install --jobs 4
@@ -1216,82 +1234,123 @@ cd macflash
 ./macflash pull && ./macflash serve`
 };
 
+const ELASTIC_24 = {
+  full: {
+    fixed: 2.6, moe: 5.75, reserved: 0,
+    highlight: false,
+    place: { en: '8L pin + 5,885 MiB', zh: '8 层常驻 + 5,885 MiB' },
+    floor: { en: '3,584 MiB · MTP-3 ON', zh: '保底 3,584 MiB · MTP-3 开' },
+    fp: { en: '4.0G OS / 9.30G peak', zh: '4.0G 预留 / 9.30G 峰值' },
+    legResKey: 'legReserved',
+    note: {
+      en: 'Measured on 24 GB M4 Pro: 358 tok/s 26K prefill, 31.7–34.9 tok/s warm decode, 9.19–9.30 GiB peak footprint.',
+      zh: '24 GB M4 Pro 实测：26K 预填充 358 tok/s，热解码 31.7–34.9 tok/s，峰值占用 9.19–9.30 GiB。'
+    }
+  },
+  boot: {
+    fixed: 1.62, moe: 1.50, reserved: 4.26,
+    highlight: true,
+    place: { en: '4,413 / 5,885 MiB (lazy)', zh: '4,413 / 5,885 MiB (预留)' },
+    floor: { en: '3.12 GiB boot · 0.35 ms grow', zh: '3.12 GiB 冷启 · 0.35 ms 扩容' },
+    fp: { en: '3.12 GiB boot / 6.75 GiB run', zh: '3.12 GiB 冷启 / 6.75 GiB 运行' },
+    legResKey: 'legReserved',
+    note: {
+      en: 'Patch 15 live reservation (--moe-cache-initial-mib 4416): zero boot spike at 3.12 GiB, 24.88 tok/s initial run, then 0.57 ms + 0.35 ms zero-restart grow to full 5,885 MiB (31.72 tok/s, 100% greedy parity).',
+      zh: 'Patch 15 预留模式（--moe-cache-initial-mib 4416）：3.12 GiB 零尖峰冷启、初跑 24.88 tok/s，空闲后 0.57 ms + 0.35 ms 无重启扩回 5,885 MiB 满血上限（31.72 tok/s，100% 贪心一致）。'
+    }
+  },
+  floor: {
+    fixed: 2.44, moe: 3.50, reserved: 2.25,
+    highlight: true,
+    place: { en: '8L pin + 3,583 MiB (floor)', zh: '8 层常驻 + 3,583 MiB (保底)' },
+    floor: { en: '18.2 ms shrink · 27.8 tok/s', zh: '18.2 ms 热缩 · 27.8 tok/s' },
+    fp: { en: '5.94 GiB (-830 MiB)', zh: '5.94 GiB (释放 830 MiB)' },
+    legResKey: 'legReclaimed',
+    note: {
+      en: 'Patch 14 calibrated Basic Floor (20+ tok/s Zipf floor): compacted 379 hot experts in 18.20 ms, dropped footprint to 5.94 GiB while sustaining 27.83 tok/s with 100% greedy parity.',
+      zh: 'Patch 14 校准保底下限（20+ tok/s Zipf 保底）：18.20 ms 迁移 379 个热点专家，占用压至 5.94 GiB 同时保持 27.83 tok/s 生成速度与 100% 贪心一致。'
+    }
+  },
+  extreme: {
+    fixed: 2.31, moe: 2.00, reserved: 3.93,
+    highlight: true,
+    place: { en: '8L pin + 2,047 MiB (hot)', zh: '8 层常驻 + 2,047 MiB (极限)' },
+    floor: { en: '98.8 ms · 872 compacted', zh: '98.8 ms · 迁移 872 专家' },
+    fp: { en: '4.31 GiB (-3.93 GiB)', zh: '4.31 GiB (释放 3.93 GiB)' },
+    legResKey: 'legReclaimed',
+    note: {
+      en: 'Patch 14 extreme live shrink: compacted 872 CRF hot experts, spilled 191 MiB prefix cache to SSD, reclaimed 3.93 GiB in 98.77 ms, and grew back in 0.51 ms with 100% exact greedy parity.',
+      zh: 'Patch 14 极限实时热缩：按 CRF 迁移 872 个热点专家，191 MiB 前缀缓存溢写 SSD，98.77 ms 净释放 3.93 GiB，压力缓解后 0.51 ms 恢复，贪心输出 100% 一致。'
+    }
+  }
+};
+
 const PLANS = {
   16: {
-    ram: 16, os: 3.25, fixed: 2.3, moe: 4.5,
-    ctx: '64K', mtp: 'OFF', measured: false,
+    ram: 16, os: 3.25, fixed: 1.80, moe: 3.56,
+    ctx: '64K · UD-IQ4_XS', measured: false,
     place: { en: '5L pin + 3,648 MiB', zh: '5 层常驻 + 3,648 MiB' },
-    fp: { en: '3.25 GiB OS floor', zh: '3.25 GiB 系统预留' },
+    floor: { en: '2,496 MiB · MTP-3 OFF', zh: '保底 2,496 MiB · MTP-3 关' },
+    fp: { en: '3.25G OS floor', zh: '3.25G 系统预留' },
     note: {
-      en: 'Planner output for 16 GB unified memory (not yet hardware-benchmarked).',
-      zh: '16 GB 统一内存的自动规划结果（尚未做 16 GB 实机基准测试）。'
+      en: 'Planner output for 16 GB unified memory (64K context, 2,496 MiB Basic Floor; not yet hardware-benchmarked).',
+      zh: '16 GB 统一内存自动规划（64K 上下文、2,496 MiB 保底下限；尚未做 16 GB 实机测试）。'
     }
   },
   24: {
-    ram: 24, os: 4.0, fixed: 2.6, moe: 5.75,
-    shrunkFixed: 2.31, shrunkMoe: 2.0, reclaimed: 3.93,
-    ctx: '256K', mtp: 'ON', measured: true,
-    place: { en: '8L pin + 5,888 MiB', zh: '8 层常驻 + 5,888 MiB' },
-    placeShrunk: { en: '8L pin + 2,047 MiB (hot)', zh: '8 层常驻 + 2,047 MiB (热缩)' },
-    fp: { en: '4.0 GiB / 9.30 GiB peak', zh: '4.0 GiB 预留 / 9.30 GiB 峰值' },
-    fpShrunk: { en: '4.31 GiB (-3.93 GiB in 98.8 ms)', zh: '4.31 GiB (98.8 ms 释放 3.93 GiB)' },
-    note: {
-      en: 'Measured on 24 GB M4 Pro: 358 tok/s 26K prefill, 34.9 tok/s MTP-3 decode, 9.19–9.30 GiB footprint.',
-      zh: '24 GB M4 Pro 实测：26K 预填充 358 tok/s，MTP-3 生成 34.9 tok/s，峰值占用 9.19–9.30 GiB。'
-    },
-    noteShrunk: {
-      en: 'Patch 14 live shrink: compacted 872 CRF hot experts, spilled 191 MiB prefix cache to SSD, reclaimed 3.93 GiB in 98.77 ms (100% greedy parity).',
-      zh: 'Patch 14 实测热缩：按 CRF 迁移 872 个热点专家，191 MiB 前缀缓存溢写 SSD，98.77 ms 净释放 3.93 GiB，贪心输出 100% 一致。'
-    }
+    ram: 24, os: 4.0, ctx: '256K · UD-IQ4_XS', measured: true
   },
   32: {
-    ram: 32, os: 4.5, fixed: 4.7, moe: 14.0,
-    ctx: '256K', mtp: 'ON', measured: false,
-    place: { en: '12L pin + 9,408 MiB (floor 3,136)', zh: '12 层常驻 + 9,408 MiB（保底 3,136）' },
-    fp: { en: '4.5 GiB OS floor / ~12.9 GiB', zh: '4.5 GiB 预留 / ~12.9 GiB' },
+    ram: 32, os: 4.5, fixed: 3.70, moe: 9.19,
+    ctx: '256K · UD-IQ4_XS', measured: false,
+    place: { en: '12L pin + 9,408 MiB', zh: '12 层常驻 + 9,408 MiB' },
+    floor: { en: '3,136 MiB · MTP-3 ON', zh: '保底 3,136 MiB · MTP-3 开' },
+    fp: { en: '4.5G OS / ~12.9G est', zh: '4.5G 预留 / ~12.9G 估算' },
     note: {
-      en: 'Planner output for 32 GB Macs: 12 high-entropy layers pinned + 9.2 GiB dynamic cache (3,136 MiB physics floor).',
-      zh: '32 GB 机型自动规划：12 层高熵专家常驻 + 9,408 MiB 动态缓存（纯物理保底下限 3,136 MiB）。'
+      en: 'Planner output for 32 GB Macs: 12 high-entropy layers pinned + 9,408 MiB elastic cache (3,136 MiB physics Basic Floor).',
+      zh: '32 GB 机型自动规划：12 层高熵专家常驻 + 9,408 MiB 弹性缓存（纯物理保底下限 3,136 MiB）。'
     }
   },
   36: {
-    ram: 36, os: 4.5, fixed: 4.8, moe: 22.0,
-    ctx: '256K', mtp: 'ON', measured: false,
-    place: { en: '100% GPU resident', zh: '全部路由专家常驻 GPU' },
-    fp: { en: '4.5 GiB OS floor', zh: '4.5 GiB 系统预留' },
+    ram: 36, os: 4.5, fixed: 3.80, moe: 16.6,
+    ctx: '256K · UD-IQ4_XS', measured: false,
+    place: { en: '100% GPU resident', zh: '100% 路由专家常驻 GPU' },
+    floor: { en: 'No offload · MTP-3 ON', zh: '全常驻 · MTP-3 开' },
+    fp: { en: '4.5G OS floor', zh: '4.5G 系统预留' },
     note: {
-      en: 'Planner output for 36 GB Macs: full routed expert residency without SSD streaming.',
-      zh: '36 GB 机型自动规划：全部路由专家常驻 GPU，无需 SSD 按需读取。'
+      en: 'Planner output for 36 GB Macs: 100% routed experts resident on GPU with zero inference disk reads.',
+      zh: '36 GB 机型自动规划：100% 路由专家常驻 GPU，推理阶段零磁盘读取。'
     }
   },
   64: {
-    ram: 64, os: 5.5, fixed: 5.2, moe: 22.0,
-    ctx: '256K', mtp: 'ON', measured: false,
-    place: { en: '100% GPU resident', zh: '全部路由专家常驻 GPU' },
-    fp: { en: '5.5 GiB OS floor', zh: '5.5 GiB 系统预留' },
+    ram: 64, os: 5.5, fixed: 3.80, moe: 16.6,
+    ctx: '256K · UD-IQ4_XS', measured: false,
+    place: { en: '100% GPU resident', zh: '100% 路由专家常驻 GPU' },
+    floor: { en: 'No offload · MTP-3 ON', zh: '全常驻 · MTP-3 开' },
+    fp: { en: '5.5G OS floor', zh: '5.5G 系统预留' },
     note: {
-      en: 'Planner output for 64 GB Macs: 100% full GPU residency with massive memory headroom for macOS & 256K context.',
-      zh: '64 GB 机型自动规划：100% 全量常驻 GPU，为系统与 256K 长上下文留出充沛余量。'
+      en: 'Planner output for 64–128 GB Macs: full GPU residency with massive headroom for macOS & 256K context.',
+      zh: '64–128 GB 机型自动规划：全量常驻 GPU，为系统与 256K 长上下文留出充沛余量。'
     }
   }
 };
 
 const BENCH_ROWS = {
   en: [
-    ['Short completion', '20', 'Off', '21.9 tok/s', '27.3 tok/s', '7.93 GiB'],
-    ['Code retrieval (2/2 needles)', '26,252', 'Off', '357.9 tok/s', '24.6 tok/s', '9.30 GiB'],
-    ['Warm server (OpenAI SSE)', '40', 'On', '37.6 tok/s', '34.9 tok/s', '9.19 GiB'],
-    ['256K capacity test (input only)', '257,710', 'Off', '301.1 tok/s', '—', '9.83 GiB'],
-    ['Patch 14 live hot shrink + spill', 'Live', 'Off', '98.77 ms shrink', '100% parity', '8.24 → 4.31 GiB'],
-    ['Patch 15 reserved boot → full grow', 'Live', 'Off', '0.35 ms grow', '31.7 tok/s · exact', '3.12 → 7.38 GiB']
+    ['Short completion', '20', 'Off', '21.9 tok/s', '27.3 tok/s', '7.93 GiB', false],
+    ['Code retrieval (2/2 needles)', '26,252', 'Off', '357.9 tok/s', '24.6 tok/s', '9.30 GiB', false],
+    ['Warm server (OpenAI SSE)', '40', 'On', '37.6 tok/s', '34.9 tok/s', '9.19 GiB', false],
+    ['256K capacity test (input only)', '257,710', 'Off', '301.1 tok/s', '—', '9.83 GiB', false],
+    ['Patch 14 live shrink + SSD spill', 'Live', 'Off', '98.77 ms shrink', '100% parity', '8.24 → 4.31 GiB', true],
+    ['Patch 15 reserved boot → full grow', 'Live', 'Off', '0.35 ms grow', '31.7 tok/s · exact', '3.12 → 7.38 GiB', true]
   ],
   zh: [
-    ['短文本补全', '20', '关', '21.9 tok/s', '27.3 tok/s', '7.93 GiB'],
-    ['代码检索（命中 2/2 标记）', '26,252', '关', '357.9 tok/s', '24.6 tok/s', '9.30 GiB'],
-    ['服务端热请求（OpenAI SSE）', '40', '开', '37.6 tok/s', '34.9 tok/s', '9.19 GiB'],
-    ['256K 窗口容量测试（仅验证输入）', '257,710', '关', '301.1 tok/s', '—', '9.83 GiB'],
-    ['Patch 14 不重启弹性热缩', '运行中', '关', '98.77 ms 释放', '100% 贪心一致', '8.24 → 4.31 GiB'],
-    ['Patch 15 预留冷启 → 满血扩容', '运行中', '关', '0.35 ms 扩容', '31.7 tok/s · 一致', '3.12 → 7.38 GiB']
+    ['短文本补全', '20', '关', '21.9 tok/s', '27.3 tok/s', '7.93 GiB', false],
+    ['代码检索（命中 2/2 标记）', '26,252', '关', '357.9 tok/s', '24.6 tok/s', '9.30 GiB', false],
+    ['服务端热请求（OpenAI SSE）', '40', '开', '37.6 tok/s', '34.9 tok/s', '9.19 GiB', false],
+    ['256K 窗口容量测试（仅验证输入）', '257,710', '关', '301.1 tok/s', '—', '9.83 GiB', false],
+    ['Patch 14 不重启弹性热缩', '运行中', '关', '98.77 ms 释放', '100% 贪心一致', '8.24 → 4.31 GiB', true],
+    ['Patch 15 预留冷启 → 满血扩容', '运行中', '关', '0.35 ms 扩容', '31.7 tok/s · 一致', '3.12 → 7.38 GiB', true]
   ]
 };
 
@@ -1299,101 +1358,110 @@ const I18N = {
   en: {
     navPlanner: 'Memory Planner', navSupport: 'Scope', navBench: 'Benchmarks', navArch: 'Architecture',
     heroTitle: 'Run Qwen4-35B on a 24 GB Mac.',
-    heroLead: 'Dedicated memory-first Apple Silicon engine for <strong>Qwen4-35B-A3B</strong>, extending <strong>llama.cpp</strong>. Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong> directly, and elastically shrink cache memory in <strong>98.8 ms without restarting</strong>.',
+    heroLead: 'Dedicated memory-first Apple Silicon engine for <strong>Qwen4-35B-A3B</strong> (29.84 GiB), extending <strong>llama.cpp</strong>. Stream cold MoE experts over <strong>F_NOCACHE NVMe</strong>, serve <strong>OpenAI + Anthropic /v1/messages</strong> directly with zero proxy hop, boot as low as <strong>3.12 GiB</strong> with Patch 15 reservation, and shrink live in <strong>98.8 ms</strong>.',
     ctaDownload: 'Download v0.2.0 (arm64)', ctaRepo: 'View on GitHub', ctaBench: 'Full Benchmarks',
     tabRelease: 'Prebuilt Release', tabSource: 'From Source', copy: 'Copy', copied: 'Copied ✓',
-    kpi1: '26.2K prompt prefill (M4 Pro)', kpi2: 'Warm decode w/ MTP-3', kpi3: 'Peak footprint (29.8 GiB model)', kpi4: 'Live shrink in 98.8 ms (Patch 14)',
-    plannerTitle: 'Unified Memory Auto-Planner',
-    plannerSub: 'Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB on disk).',
-    shrinkBtn: 'Simulate Patch 14 Live Shrink', shrinkBtnOn: 'Shrunk -3.93 GiB · Click to Grow',
-    plCtx: 'Context Window', plPlacement: 'Expert Placement', plFootprint: 'OS Reserve / Footprint',
+    kpi1: '26.2K prompt prefill (M4 Pro)', kpi2: 'Warm server decode w/ MTP-3', kpi3: 'Patch 15 cold boot → 0.35 ms grow', kpi4: 'Patch 14 live shrink in 98.8 ms',
+    plannerTitle: 'Unified Memory Auto-Planner & Elastic Lifecycle',
+    plannerSub: 'Default balanced plan for Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB). Switch 24 GB elastic states to preview Patch 14–15.',
+    stFull: 'Full 5,885M', stBoot: 'Boot 3.12G (P15)', stFloor: 'Floor 3,584M', stExtreme: 'Shrink -3.93G',
+    plCtx: 'Context / Quant', plPlacement: 'Expert Placement', plFloor: 'Basic Floor / MTP-3', plFootprint: 'OS Reserve / Footprint',
     supTitle: 'Focused Scope',
-    supSub: 'Laser-focused on making Qwen4-35B-A3B fast, lean, and zero-swap across Apple Silicon Macs.',
-    s1Title: 'Primary Model · Qwen4-35B-A3B',
-    s1Hint: 'Click to copy pull',
-    s1Desc: 'Optimized end-to-end for Qwen4-35B-A3B (qwen4exp: 30 DeltaNet + 10 QSA + 256×8 MoE + Engram). Defaults across all Macs (16–128 GB) to UD-IQ4_XS (29.84 GiB); override with qwen4-35b:QUANT. Other GGUFs run experimentally with a warning.',
-    s2Title: 'APIs & Coding Clients',
-    s2Desc: 'Direct zero-hop llama-server serving OpenAI and Anthropic protocols with SSE streaming, built-in web chat, and live Patch 14–15 memory control.',
-    s3Title: 'Single-Model Workflow',
-    s3Hint: 'Two commands to start',
-    s3Desc: 'Resumable multi-shard download into ~/.macflash/models, automatic default model detection, and strict pre-launch memory budget enforcement.',
-    s4Title: 'Apple Silicon & Packaging',
-    s4Desc: 'Relocatable prebuilt binaries with zero external runtime dependencies, pure Python 3.9+ standard library CLI, and two-tier SSD prefix persistence.',
+    supSub: 'Laser-focused on making Qwen4-35B-A3B fast, lean, and zero-swap across 16–128 GB Apple Silicon Macs.',
+    s1Title: 'Dedicated Model · Qwen4-35B-A3B',
+    s1Hint: 'Click to copy command',
+    s1Desc: 'Tuned end-to-end for qwen4exp (30 DeltaNet + 10 QSA + 256×8 MoE + 11 GiB Engram). Defaults across 16–128 GB to Pareto sweet-spot UD-IQ4_XS (29.84 GiB); override any quant with qwen4-35b:QUANT.',
+    s2Title: 'Zero-Hop API & Coding Clients',
+    s2Desc: 'Direct patched llama-server (no reverse proxy) serving OpenAI & Anthropic protocols with SSE streaming, built-in web chat, and live Patch 14–15 memory control.',
+    s3Title: 'Lean Single-Model Workflow',
+    s3Hint: 'Click to copy CLI',
+    s3Desc: 'Resumable multi-shard download into ~/.macflash/models, automatic default model lookup, strict pre-launch memory guard, and background ElasticMemoryGuard (--no-elastic to disable).',
+    s4Title: 'Apple Silicon & Distribution',
+    s4Desc: 'Portable relocatable binaries (minos 14.0, @loader_path, zero OpenSSL dependency), pure Python 3.9+ standard library CLI, and two-tier SSD prefix persistence.',
     benchTitle: 'Measured Performance',
     benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 context window · Q4_0 KV cache.',
-    thWork: 'Workload', thTok: 'Prompt', thPP: 'Prefill', thTG: 'Decode', thPeak: 'Footprint',
-    benchCaveat: 'Honest tradeoffs: cold-expert streaming read 20.45 GiB (26K run) and 64.73 GiB (257K run) directly from NVMe. The 257,710-token run establishes input capacity only (generation stopped after 8 steps without returning the 3 needles).',
+    thWork: 'Workload', thTok: 'Prompt', thPP: 'Prefill / Latency', thTG: 'Decode / Parity', thPeak: 'Footprint',
+    ioReadTitle: 'NVMe Reads · Zero TBW Wear',
+    ioReadDesc: 'Cold MoE & Engram streaming is 100% read-only F_NOCACHE: 20.45 GiB on 26K (-94.5% vs pre-Layer-First 375.38 GiB) and 64.73 GiB on 257K. 36 GB+ Macs keep 100% of routed experts on GPU (0 inference reads).',
+    ioWriteTitle: 'NVMe Writes · Minimal & Optional',
+    ioWriteDesc: '0 B written during expert streaming (+0.0 MiB swap on clean runs vs +4,190.7 MiB on stock llama.cpp). Only optional Patch 13 .mfcache prefix spills write to disk (~191–258 MiB/spill; disable via cache_ssd_mib = 0).',
+    benchCaveat: '256K capacity caveat: the 257,710-token run completed prefill in 14m 16s without OOM or context shift, but generation stopped after 8 decode steps without returning the 3 needles — it validates input capacity only.',
     archTitle: 'Engine Architecture (Patch 1–15)',
-    archSub: 'Built directly on pinned llama.cpp + pure Python 3.9+ stdlib. No external runtime dependencies.',
+    archSub: 'Seven lean Python 3.9+ stdlib modules driving pinned llama.cpp with Metal + F_NOCACHE NVMe.',
     c1Title: 'F_NOCACHE NVMe + Layer-First Prefill',
-    c1Desc: 'Streams cold MoE experts and the 11 GiB Engram table without polluting macOS page cache, adds cross-layer async look-ahead prefetch, Metal 0-miss inline dispatch chaining, and Layer-First super-chunk prefill.',
-    c2Title: '98.8 ms Live Shrink & 0.35 ms Full Grow',
-    c2Desc: 'Compacts highest-CRF hot experts into head slots, spills RAM prefix states to SSD, and releases tail pages via madvise(MADV_FREE_REUSABLE). Patch 15 reserves full capacity lazily (3.12 GiB cold boot) and hot-grows to 5,885 MiB without restarting.',
+    c1Desc: 'Streams cold MoE experts and the 11 GiB Engram table without polluting macOS page cache, with cross-layer async look-ahead prefetch, Metal 0-miss inline dispatch chaining, and Layer-First super-chunk prefill.',
+    c2Title: '3.12 GiB Cold Boot · 98.8 ms Shrink · 0.35 ms Grow',
+    c2Desc: 'Patch 15 lazily reserves the full 5,885 MiB virtual cache ceiling with zero boot spike (3.12 GiB boot) and grows to full speed in 0.35 ms. Patch 14 compacts CRF hot experts and releases tail pages via madvise down to a 20+ tok/s Basic Floor.',
     c3Title: 'Persistent SSD Prompt Cache',
-    c3Desc: 'Spills cold or oversized prompt states (including hybrid recurrent checkpoints) to MFPC0002 .mfcache files with version & MTP isolation. Restores 258 MiB states in 79.6 ms and re-indexes across restarts in 0.63 ms.',
-    c4Title: 'Single-Model Server & Pareto Quant',
-    c4Desc: 'Zero-hop llama-server serving OpenAI & Anthropic /v1/messages directly. Pareto auto-quant defaults across 16–128 GB to UD-IQ4_XS (29.84 GiB) to maximize bandwidth, cache hit rate, and context headroom.',
+    c3Desc: 'Spills cold or oversized prompt states (including hybrid DeltaNet checkpoints) to MFPC0002 .mfcache files with version & MTP isolation. Restores 258 MiB states in 79.6 ms and re-indexes across restarts in 0.63 ms.',
+    c4Title: 'Single-Model Zero-Hop Server',
+    c4Desc: 'Launches llama-server directly (no reverse-proxy latency) with OpenAI, Anthropic /v1/messages, and built-in web chat. Pareto auto-quant selects UD-IQ4_XS across 16–128 GB to maximize bandwidth and 256K headroom.',
     commTitle: 'Share Benchmarks & Report Issues',
-    commDesc: 'Tested Qwen4-35B-A3B on another Mac (16–128 GB, M1–M6)? Share your ./macflash bench numbers, suggest improvements, or report bugs directly on GitHub.',
-    commBench: 'Submit Benchmark', commIssue: 'Report an Issue', commGuide: 'Contributing',
+    commDesc: 'Tested Qwen4-35B-A3B on another Apple Silicon Mac (16–128 GB, M1–M6)? Share your ./macflash bench numbers, suggest improvements, or report bugs on GitHub.',
+    commBench: 'Submit Benchmark', commIssue: 'Report an Issue',
     badgeMeasured: 'Benchmarked on 24 GB M4 Pro', badgePlanner: 'Planner Output',
-    legOs: 'OS Reserve', legFixed: 'Non-MoE + KV', legMoe: 'MoE Cache', legReclaimed: 'Reclaimed', legFree: 'Headroom'
+    legOs: 'OS Reserve', legFixed: 'Non-MoE + KV', legMoe: 'Active MoE', legReserved: 'Virtually Reserved', legReclaimed: 'Reclaimed', legFree: 'Headroom'
   },
   zh: {
     navPlanner: '内存规划', navSupport: '定位范围', navBench: '性能实测', navArch: '技术架构',
     heroTitle: '在 24 GB Mac 上本地跑 Qwen4-35B。',
-    heroLead: '基于 <strong>llama.cpp</strong> 深度定制、专为 <strong>Qwen4-35B-A3B</strong> 打造的 Apple Silicon 内存优先推理引擎。冷门专家经 <strong>F_NOCACHE NVMe</strong> 直读，零跳直连 <strong>OpenAI + Anthropic /v1/messages</strong>，并可在内存吃紧时 <strong>98.8 ms 不重启热缩缓存</strong>。',
+    heroLead: '基于 <strong>llama.cpp</strong> 深度定制、专为 <strong>Qwen4-35B-A3B</strong>（29.84 GiB）打造的 Apple Silicon 内存优先引擎。冷门专家经 <strong>F_NOCACHE NVMe</strong> 纯读加载，零跳直连 <strong>OpenAI + Anthropic /v1/messages</strong>，支持 Patch 15 <strong>3.12 GiB 零尖峰冷启</strong> 与 <strong>98.8 ms 不重启热缩</strong>。',
     ctaDownload: '下载 v0.2.0 预编译包 (arm64)', ctaRepo: '查看 GitHub', ctaBench: '完整实测报告',
     tabRelease: '预编译包', tabSource: '源码编译', copy: '复制', copied: '已复制 ✓',
-    kpi1: '26.2K 代码预填充（M4 Pro）', kpi2: '开启 MTP-3 服务端生成速度', kpi3: '峰值占用（模型磁盘 29.8 GiB）', kpi4: 'Patch 14 不重启热缩（98.8 ms）',
-    plannerTitle: '统一内存自动规划',
-    plannerSub: 'Qwen4-35B-A3B UD-IQ4_XS（磁盘 29.84 GiB）在各内存档位的默认 balanced 规划。',
-    shrinkBtn: '模拟 Patch 14 实时热缩', shrinkBtnOn: '已释放 3.93 GiB · 点击恢复',
-    plCtx: '上下文窗口', plPlacement: '专家分配策略', plFootprint: '系统预留 / 占用',
+    kpi1: '26.2K 代码预填充（M4 Pro）', kpi2: '开启 MTP-3 服务端生成速度', kpi3: 'Patch 15 冷启 → 0.35 ms 满血扩容', kpi4: 'Patch 14 不重启热缩（98.8 ms）',
+    plannerTitle: '统一内存规划与 Patch 14–15 弹性演练',
+    plannerSub: 'Qwen4-35B-A3B UD-IQ4_XS（29.84 GiB）在各档位下的默认规划；在 24 GB 档位可切换 4 种实测弹性状态。',
+    stFull: '满血 5,885M', stBoot: '冷启 3.12G (P15)', stFloor: '保底 3,584M', stExtreme: '极限 -3.93G',
+    plCtx: '上下文 / 量化', plPlacement: '专家分配策略', plFloor: '保底下限 / MTP-3', plFootprint: '系统预留 / 占用',
     supTitle: '聚焦定位',
-    supSub: '当前专注于把 Qwen4-35B-A3B 在 Apple Silicon 上的显存、速度与长上下文做到极致。',
+    supSub: '当前专注于把 Qwen4-35B-A3B 在 16–128 GB Apple Silicon 上的显存、速度与长上下文做到极致。',
     s1Title: '核心专精 · Qwen4-35B-A3B',
-    s1Hint: '点击复制下载命令',
-    s1Desc: '围绕 Qwen4-35B-A3B（30 层 DeltaNet + 10 层 QSA + 256×8 MoE + Engram）端到端调优。全系列（16–128 GB）默认直选帕累托甜点量化 UD-IQ4_XS（29.84 GiB），可用 qwen4-35b:QUANT 手动覆盖；其他 GGUF 以实验模式运行并提示。',
-    s2Title: 'API 协议与编程客户端',
+    s1Hint: '点击复制命令',
+    s1Desc: '围绕 qwen4exp（30 层 DeltaNet + 10 层 QSA + 256×8 MoE + 11 GiB Engram）端到端调优。全系列（16–128 GB）默认直选帕累托甜点量化 UD-IQ4_XS（29.84 GiB），可用 qwen4-35b:QUANT 手动覆盖。',
+    s2Title: '零跳 API 与编程客户端',
     s2Desc: '由 llama-server 零跳直出 OpenAI 与 Anthropic /v1/messages（直连 Claude Code），支持 SSE 流式输出、内置网页聊天与 Patch 14–15 运行时内存调控。',
     s3Title: '极简单模型工作流',
-    s3Hint: '两条命令即刻运行',
-    s3Desc: '支持多分片断点续传下载至 ~/.macflash/models、自动定位默认模型，并在启动前严格校验本机内存预算。',
+    s3Hint: '点击复制命令',
+    s3Desc: '支持多分片断点续传至 ~/.macflash/models、自动定位默认模型、启动前严格内存预算校验，并内建后台弹性守护（可用 --no-elastic 关闭）。',
     s4Title: 'Apple Silicon 与交付形态',
-    s4Desc: '跨 M1–M6 可重定位预编译包 + 纯 Python 3.9+ 标准库启动器，零外部运行时依赖，内置两级 SSD 前缀持久化。',
+    s4Desc: '跨 M1–M6 可重定位预编译包（minos 14.0、@loader_path、零 OpenSSL 外部依赖）+ 纯 Python 3.9+ 标准库启动器 + 两级 SSD 前缀持久化。',
     benchTitle: '实机性能数据',
     benchSub: '24 GB Apple M4 Pro · Qwen4-35B-A3B UD-IQ4_XS (29.84 GiB) · 262,144 上下文窗口 · Q4_0 KV 缓存。',
-    thWork: '测试场景', thTok: '输入 Token', thPP: '预填充', thTG: '生成速度', thPeak: '物理占用',
-    benchCaveat: '客观权衡：26K 与 257K 测试中冷门专家直接从 SSD 分别读取了 20.45 GiB 与 64.73 GiB。257,710 token 测试仅验证输入容量（生成在 8 步后结束，未返回全部 3 个标记）。',
+    thWork: '测试场景', thTok: '输入 Token', thPP: '预填充 / 耗时', thTG: '生成速度 / 一致性', thPeak: '物理占用',
+    ioReadTitle: 'SSD 读取 · 不耗写入寿命 (TBW)',
+    ioReadDesc: '冷门专家与 Engram 流式加载为 100% 只读 F_NOCACHE：26K 读 20.45 GiB（较未做 Layer-First 时的 375.38 GiB 砍掉 94.5%），257K 读 64.73 GiB。36 GB+ 机型 100% 常驻 GPU（推理 0 读盘）。',
+    ioWriteTitle: 'SSD 写入 · 极少且可完全关闭',
+    ioWriteDesc: '专家流式读取本身 0 写入（干净压测 Swap 增量 +0.0 MiB，对比原生 llama.cpp 触发 +4,190.7 MiB Swap 写入）。仅可选的 Patch 13 .mfcache 溢写产生约 191–258 MiB 写入，可在配置中设 cache_ssd_mib = 0 关闭。',
+    benchCaveat: '256K 容量测试说明：257,710 token 输入用时 14 分 16 秒完成预填充，无 OOM 或上下文移位；但生成在 8 步后结束且未返回 3 个标记，该项仅验证输入容量。',
     archTitle: '引擎架构（Patch 1–15）',
-    archSub: '基于固定版本 llama.cpp + 纯 Python 3.9+ 标准库构建，无额外运行时依赖。',
+    archSub: '7 个精简 Python 3.9+ 标准库模块直驱固定版本 llama.cpp（Metal + F_NOCACHE NVMe）。',
     c1Title: 'F_NOCACHE SSD 流式读取 + Layer-First 预填充',
     c1Desc: '冷门专家与 11 GiB Engram 表绕过系统页缓存避免 Swap 抖动，结合跨层异步预取、Metal 端 0-Miss 内联查表与按层大块预填充大幅提速。',
-    c2Title: '98.8 ms 热缩与 0.35 ms 预留满血扩容',
-    c2Desc: '压力升高时按 CRF 热度迁移热点专家、前缀缓存溢写 SSD 并经 madvise(MADV_FREE_REUSABLE) 归还物理页；Patch 15 支持低内存冷启（3.12 GiB）零尖峰预留，空闲后 0.35 ms 无重启扩回 5,885 MiB 上限。',
+    c2Title: '3.12 GiB 预留冷启 · 98.8 ms 热缩 · 0.35 ms 满血扩容',
+    c2Desc: 'Patch 15 虚拟预留完整 5,885 MiB 上限实现 3.12 GiB 零尖峰冷启，空闲后 0.35 ms 无重启扩回满血；Patch 14 按 CRF 迁移热点专家并经 madvise 热缩至 20+ tok/s 保底下限。',
     c3Title: '两级持久化 SSD 前缀缓存',
-    c3Desc: '将冷前缀与混合循环状态溢写至 MFPC0002 .mfcache 文件，严格隔离模型版本与 MTP 开关。实测 79.6 ms 恢复 258 MiB 状态，重启后 0.63 ms 重建索引。',
+    c3Desc: '将冷前缀与 DeltaNet 循环检查点溢写至 MFPC0002 .mfcache 文件，严格隔离模型版本与 MTP 开关。实测 79.6 ms 恢复 258 MiB 状态，重启后 0.63 ms 重建索引。',
     c4Title: '单模型零跳服务与帕累托选型',
-    c4Desc: '直接启动 llama-server 提供 OpenAI / Anthropic 接口；帕累托选型全系列默认 UD-IQ4_XS（29.84 GiB），最大化显存带宽、缓存命中率与长上下文空间。',
+    c4Desc: '直接启动 llama-server 提供 OpenAI / Anthropic 接口与内置网页聊天；帕累托选型全系列默认 UD-IQ4_XS（29.84 GiB），兼顾带宽、命中率与 256K 上下文空间。',
     commTitle: '欢迎补充实测数据 & 提交问题',
     commDesc: '如果你在其他 Apple Silicon 机型（16–128 GB，M1–M6）上实测了 Qwen4-35B-A3B，欢迎提交 ./macflash bench 数据、提出改进建议或反馈 Bug。',
-    commBench: '补充 Benchmark', commIssue: '提交 Issue', commGuide: '贡献指南',
+    commBench: '补充 Benchmark', commIssue: '提交 Issue',
     badgeMeasured: '24 GB M4 Pro 实机验证', badgePlanner: '自动规划推算',
-    legOs: '系统预留', legFixed: '非 MoE + KV', legMoe: 'MoE 缓存', legReclaimed: '已即时归还', legFree: '剩余余量'
+    legOs: '系统预留', legFixed: '非 MoE + KV', legMoe: '活跃 MoE', legReserved: '虚拟预留上限', legReclaimed: '已即时归还', legFree: '剩余余量'
   }
 };
 
 let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
 let currentCmd = 'release';
 let currentRam = 24;
-let shrunk = false;
+let elasticState = 'full';
 
 function moveThumb(trackId, thumbId) {
   const track = document.getElementById(trackId);
   const thumb = document.getElementById(thumbId);
+  if (!track || !thumb) return;
   const active = track.querySelector('button.active');
-  if (!active || !thumb) return;
+  if (!active) return;
   thumb.style.width = `${active.offsetWidth}px`;
   thumb.style.transform = `translateX(${active.offsetLeft - 3}px)`;
 }
@@ -1427,7 +1495,7 @@ function renderCode(animate = false) {
 function renderBench() {
   const rows = BENCH_ROWS[lang];
   const tb = document.getElementById('bench-body');
-  tb.innerHTML = rows.map((r, i) => `<tr class="${i === rows.length - 1 ? 'row-accent' : ''}">
+  tb.innerHTML = rows.map(r => `<tr class="${r[6] ? 'row-accent' : ''}">
     <td class="strong">${r[0]}</td>
     <td class="num">${r[1]}</td>
     <td class="num">${r[2]}</td>
@@ -1440,29 +1508,45 @@ function renderBench() {
 function renderPlanner(triggerFlash = false) {
   const p = PLANS[currentRam];
   const t = I18N[lang];
-  const isShrunk = (currentRam === 24 && shrunk);
-
-  const shrinkBtn = document.getElementById('shrink-btn');
-  const shrinkLabel = document.getElementById('shrink-label');
-  shrinkBtn.disabled = currentRam !== 24;
-  shrinkBtn.setAttribute('aria-pressed', String(isShrunk));
-  shrinkLabel.textContent = isShrunk ? t.shrinkBtnOn : t.shrinkBtn;
+  const is24 = currentRam === 24;
+  const stTrack = document.getElementById('state-tabs');
+  stTrack.classList.toggle('disabled', !is24);
 
   const badge = document.getElementById('plan-badge');
   badge.textContent = p.measured ? t.badgeMeasured : t.badgePlanner;
   badge.className = 'badge' + (p.measured ? ' measured' : '');
 
-  const fixed = isShrunk ? p.shrunkFixed : p.fixed;
-  const moe = isShrunk ? p.shrunkMoe : p.moe;
-  const reclaimed = isShrunk ? p.reclaimed : 0;
-  const free = Math.max(0, p.ram - p.os - fixed - moe - reclaimed);
+  let fixed, moe, reserved, placeTxt, floorTxt, fpTxt, noteTxt, hl, resKey;
+  if (is24) {
+    const s = ELASTIC_24[elasticState];
+    fixed = s.fixed;
+    moe = s.moe;
+    reserved = s.reserved;
+    placeTxt = s.place[lang];
+    floorTxt = s.floor[lang];
+    fpTxt = s.fp[lang];
+    noteTxt = s.note[lang];
+    hl = s.highlight;
+    resKey = s.legResKey;
+  } else {
+    fixed = p.fixed;
+    moe = p.moe;
+    reserved = 0;
+    placeTxt = p.place[lang];
+    floorTxt = p.floor[lang];
+    fpTxt = p.fp[lang];
+    noteTxt = p.note[lang];
+    hl = false;
+    resKey = 'legReclaimed';
+  }
+  const free = Math.max(0, p.ram - p.os - fixed - moe - reserved);
 
   document.getElementById('b-os').style.width = `${(100 * p.os / p.ram).toFixed(1)}%`;
   document.getElementById('b-fixed').style.width = `${(100 * fixed / p.ram).toFixed(1)}%`;
   document.getElementById('b-moe').style.width = `${(100 * moe / p.ram).toFixed(1)}%`;
   const recEl = document.getElementById('b-reclaimed');
-  recEl.style.width = reclaimed > 0 ? `${(100 * reclaimed / p.ram).toFixed(1)}%` : '0%';
-  recEl.style.opacity = reclaimed > 0 ? '1' : '0';
+  recEl.style.width = reserved > 0 ? `${(100 * reserved / p.ram).toFixed(1)}%` : '0%';
+  recEl.style.opacity = reserved > 0 ? '1' : '0';
 
   if (triggerFlash) {
     const track = document.getElementById('bar-track');
@@ -1473,22 +1557,23 @@ function renderPlanner(triggerFlash = false) {
 
   let legHtml = `
     <span><i class="swatch" style="background:#cbd5e1"></i>${t.legOs} ${p.os.toFixed(1)}G</span>
-    <span><i class="swatch" style="background:var(--blue)"></i>${t.legFixed} ${fixed.toFixed(1)}G</span>
-    <span><i class="swatch" style="background:#10b981"></i>${t.legMoe} ${moe.toFixed(1)}G</span>
+    <span><i class="swatch" style="background:var(--blue)"></i>${t.legFixed} ${fixed.toFixed(2)}G</span>
+    <span><i class="swatch" style="background:#10b981"></i>${t.legMoe} ${moe.toFixed(2)}G</span>
   `;
-  if (reclaimed > 0) {
-    legHtml += `<span style="color:var(--green)"><i class="swatch" style="background:var(--green-soft);border:1px dashed var(--green)"></i>${t.legReclaimed} +${reclaimed.toFixed(2)}G</span>`;
+  if (reserved > 0) {
+    legHtml += `<span style="color:var(--green)"><i class="swatch" style="background:var(--green-soft);border:1px dashed var(--green)"></i>${t[resKey]} ${reserved.toFixed(2)}G</span>`;
   }
   legHtml += `<span><i class="swatch" style="background:#e5e7eb"></i>${t.legFree} ${free.toFixed(1)}G</span>`;
   document.getElementById('bar-legend').innerHTML = legHtml;
 
   document.getElementById('pv-ctx').textContent = p.ctx;
-  document.getElementById('pv-place').textContent = isShrunk ? p.placeShrunk[lang] : p.place[lang];
-  document.getElementById('pv-mtp').textContent = p.mtp;
-  document.getElementById('pv-fp').textContent = isShrunk ? p.fpShrunk[lang] : p.fp[lang];
-  document.getElementById('pi-place').classList.toggle('highlight', isShrunk);
-  document.getElementById('pi-fp').classList.toggle('highlight', isShrunk);
-  document.getElementById('plan-note-text').textContent = isShrunk ? p.noteShrunk[lang] : p.note[lang];
+  document.getElementById('pv-place').textContent = placeTxt;
+  document.getElementById('pv-floor').textContent = floorTxt;
+  document.getElementById('pv-fp').textContent = fpTxt;
+  document.getElementById('pi-place').classList.toggle('highlight', hl);
+  document.getElementById('pi-floor').classList.toggle('highlight', hl);
+  document.getElementById('pi-fp').classList.toggle('highlight', hl);
+  document.getElementById('plan-note-text').textContent = noteTxt;
 }
 
 function applyLang() {
@@ -1505,6 +1590,7 @@ function applyLang() {
   requestAnimationFrame(() => {
     moveThumb('cmd-tabs', 'cmd-thumb');
     moveThumb('ram-tabs', 'ram-thumb');
+    moveThumb('state-tabs', 'state-thumb');
   });
 }
 
@@ -1546,6 +1632,7 @@ window.addEventListener('scroll', () => {
 window.addEventListener('resize', () => {
   moveThumb('cmd-tabs', 'cmd-thumb');
   moveThumb('ram-tabs', 'ram-thumb');
+  moveThumb('state-tabs', 'state-thumb');
 });
 
 document.getElementById('lang-toggle').addEventListener('click', () => {
@@ -1581,25 +1668,28 @@ document.querySelectorAll('#ram-tabs button').forEach(btn => {
     document.querySelectorAll('#ram-tabs button').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     currentRam = Number(btn.dataset.ram);
-    if (currentRam !== 24) shrunk = false;
     moveThumb('ram-tabs', 'ram-thumb');
     renderPlanner(false);
   });
 });
 
-document.getElementById('shrink-btn').addEventListener('click', () => {
-  if (currentRam !== 24) return;
-  shrunk = !shrunk;
-  renderPlanner(true);
+document.querySelectorAll('#state-tabs button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (currentRam !== 24) return;
+    document.querySelectorAll('#state-tabs button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    elasticState = btn.dataset.state;
+    moveThumb('state-tabs', 'state-thumb');
+    renderPlanner(true);
+  });
 });
 
-document.querySelectorAll('#alias-chips button[data-pull]').forEach(btn => {
+document.querySelectorAll('button.chip[data-copy]').forEach(btn => {
   const orig = btn.textContent;
   let timer = null;
   btn.addEventListener('click', async () => {
-    const alias = btn.dataset.pull;
     try {
-      await navigator.clipboard.writeText(`./macflash pull ${alias}`);
+      await navigator.clipboard.writeText(btn.dataset.copy);
       btn.textContent = I18N[lang].copied;
       btn.classList.add('copied');
       if (timer) clearTimeout(timer);
